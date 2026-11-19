@@ -53,6 +53,7 @@ builder.Services.AddScoped<IPaymentGateway, MoyasarGateway>();
 builder.Services.AddScoped<IPaymentGateway, TamaraGateway>();
 builder.Services.AddScoped<IPaymentGateway, TabbyGateway>();
 builder.Services.AddScoped<IPaymentGateway, DemoGateway>();
+builder.Services.AddScoped<CouponService>();
 builder.Services.AddScoped<PaymentService>();
 builder.Services.AddHostedService<PaymentSweeper>();
 builder.Services.AddSingleton<IFileStorage, LocalFileStorage>();

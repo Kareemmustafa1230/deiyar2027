@@ -200,7 +200,7 @@ public class LedgerEntry
     public Guid? CreatedById { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     /// <summary>Unique, human-traceable id of this entry.</summary>
-    public string Reference { get; set; } = "";
+    public string Reference { get; set; } = "LG" + Guid.NewGuid().ToString("N")[..18].ToUpperInvariant();
     /// <summary>Stops the same financial event being posted twice.</summary>
     public string? IdempotencyKey { get; set; }
     public Guid? PaymentId { get; set; }

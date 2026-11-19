@@ -42,11 +42,8 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<PropertyDiscountRule> DiscountRules => Set<PropertyDiscountRule>();
     public DbSet<ChatViolation> ChatViolations => Set<ChatViolation>();
     public DbSet<Payment> Payments => Set<Payment>();
-    public DbSet<PaymentWebhookEvent> PaymentWebhookEvents => Set<PaymentWebhookEvent>();
-    public DbSet<PaymentRefund> PaymentRefunds => Set<PaymentRefund>();
     public DbSet<Coupon> Coupons => Set<Coupon>();
     public DbSet<CouponRedemption> CouponRedemptions => Set<CouponRedemption>();
-    public DbSet<Payment> Payments => Set<Payment>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -112,30 +109,15 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<PropertyDiscountRule>(e => { e.HasIndex(x => x.PropertyId); e.HasOne<Property>().WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade); });
         b.Entity<PropertyWeekdayPrice>(e => { e.HasKey(x => new { x.PropertyId, x.Weekday }); e.HasOne<Property>().WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade); });
         b.Entity<ChatViolation>().HasIndex(v => new { v.UserId, v.CreatedAt });
-        b.Entity<Payment>(e =>
-        {
-            e.HasIndex(x => x.Reference).IsUnique();
-            e.HasIndex(x => new { x.Provider, x.ProviderInvoiceId }).IsUnique().HasFilter("\"ProviderInvoiceId\" IS NOT NULL");
-            e.HasIndex(x => new { x.Status, x.CreatedAt });
-            e.HasIndex(x => x.BookingId);
-            e.HasOne(x => x.Booking).WithMany().HasForeignKey(x => x.BookingId).OnDelete(DeleteBehavior.Restrict);
-        });
-        b.Entity<PaymentWebhookEvent>().HasIndex(x => new { x.Provider, x.EventId }).IsUnique();
-        b.Entity<PaymentRefund>(e =>
-        {
-            e.HasIndex(x => x.Reference).IsUnique();
-            e.HasIndex(x => new { x.Status, x.UpdatedAt });
-            e.HasOne(x => x.Payment).WithMany().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Restrict);
-        });
         b.Entity<Coupon>().HasIndex(x => x.Code).IsUnique();
         b.Entity<CouponRedemption>(e => { e.HasIndex(x => x.BookingId).IsUnique(); e.HasIndex(x => new { x.CouponId, x.UserId }); });
         b.Entity<LedgerEntry>(e =>
         {
-            e.HasIndex(x => x.Reference).IsUnique();
+            e.HasIndex(x => x.Reference);
             e.HasIndex(x => x.IdempotencyKey).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
         });
         b.Entity<Transfer>().HasIndex(x => x.IdempotencyKey).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
-        b.Entity<Payment>(e => { e.HasIndex(x => x.BookingId); e.HasIndex(x => new { x.Provider, x.ProviderReference }); e.HasIndex(x => new { x.Status, x.ExpiresAt }); });
+        b.Entity<Payment>(e => { e.HasIndex(x => x.BookingId); e.HasIndex(x => new { x.Provider, x.ProviderReference }); e.HasIndex(x => new { x.Status, x.ExpiresAt }); e.HasOne(x => x.Booking).WithMany().HasForeignKey(x => x.BookingId).OnDelete(DeleteBehavior.Restrict); });
         b.Entity<ServiceBooking>().HasOne(s => s.Host).WithMany().HasForeignKey(s => s.HostId).OnDelete(DeleteBehavior.Restrict);
     }
 }

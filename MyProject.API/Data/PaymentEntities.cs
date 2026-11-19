@@ -1,70 +1,36 @@
 namespace MyProject.API.Data;
 
 // Enums here are stored as integers: only append new values so existing rows keep their meaning.
-public enum PaymentStatus { Initiated, Paid, Failed, Cancelled, Expired, PartiallyRefunded, Refunded, NeedsReview }
-public enum PaymentPurpose { Booking, Extension, DateChange }
-public enum RefundStatus { Pending, Processing, Succeeded, Failed, Manual }
+public enum PaymentStatus { Pending, Paid, Failed, Expired, Refunded, Cancelled, PartiallyRefunded }
 public enum CouponKind { Percent, Fixed }
 public enum CouponFunding { Platform, Host }
 
-/// <summary>One attempt to collect money from a guest into the platform's merchant account.</summary>
+/// <summary>One attempt to collect a booking's total, through a gateway (Moyasar, Tamara, Tabby), a bank transfer, or the demo stand-in.</summary>
 public class Payment
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    /// <summary>Our own unique reference, shared with the gateway and shown on the guest's return page.</summary>
-    public string Reference { get; set; } = "";
     public Guid BookingId { get; set; }
     public Booking? Booking { get; set; }
     public Guid GuestId { get; set; }
-    public PaymentPurpose Purpose { get; set; }
     public PaymentMethod Method { get; set; }
+    /// <summary>moyasar | tamara | tabby | bank | demo</summary>
     public string Provider { get; set; } = "";
     public decimal Amount { get; set; }
     public string Currency { get; set; } = "SAR";
-    public decimal GatewayFee { get; set; }
-    public decimal RefundedAmount { get; set; }
-    public PaymentStatus Status { get; set; } = PaymentStatus.Initiated;
-    public string? ProviderInvoiceId { get; set; }
+    public PaymentStatus Status { get; set; } = PaymentStatus.Pending;
+    /// <summary>The gateway's id for the checkout (Moyasar invoice, Tamara order, Tabby payment).</summary>
+    public string? ProviderReference { get; set; }
     public string? ProviderPaymentId { get; set; }
-    public string? CheckoutUrl { get; set; }
+    public string? RedirectUrl { get; set; }
+    /// <summary>Bank transfers: the reference the guest typed after sending the money.</summary>
+    public string? TransferReference { get; set; }
+    public decimal RefundedAmount { get; set; }
+    public string? RefundError { get; set; }
     public string? FailureReason { get; set; }
-    /// <summary>New stay dates, applied only after a date change or extension is paid.</summary>
-    public DateOnly? NewCheckIn { get; set; }
-    public DateOnly? NewCheckOut { get; set; }
+    public Guid? ReviewedById { get; set; }
     public DateTime ExpiresAt { get; set; }
     public DateTime? PaidAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
-}
-
-/// <summary>Remembers each gateway event so a repeated webhook is never processed twice.</summary>
-public class PaymentWebhookEvent
-{
-    public long Id { get; set; }
-    public string Provider { get; set; } = "";
-    public string EventId { get; set; } = "";
-    public string Type { get; set; } = "";
-    public string? ProviderInvoiceId { get; set; }
-    public bool Processed { get; set; }
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-}
-
-/// <summary>Money returned to a guest through the gateway, or handed to finance when the gateway cannot do it.</summary>
-public class PaymentRefund
-{
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public string Reference { get; set; } = "";
-    public Guid PaymentId { get; set; }
-    public Payment? Payment { get; set; }
-    public Guid BookingId { get; set; }
-    public decimal Amount { get; set; }
-    public RefundStatus Status { get; set; } = RefundStatus.Pending;
-    public string Reason { get; set; } = "";
-    public string? ProviderReference { get; set; }
-    public string? FailureReason { get; set; }
-    public Guid? CreatedById { get; set; }
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
 public class Coupon

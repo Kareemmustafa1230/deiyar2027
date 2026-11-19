@@ -1,184 +1,261 @@
-using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Options;
 using MyProject.API.Data;
 
 namespace MyProject.API.Services;
 
-public enum GatewayStatus { Initiated, Paid, Failed, Cancelled, Expired, Refunded }
+/// <summary>Bound from the "Payments" config section (Payments__Moyasar__SecretKey etc. on the server).</summary>
+public class PaymentOptions
+{
+    /// <summary>The site's public address, used for gateway return links and webhooks. Empty: the address the guest is on.</summary>
+    public string PublicBaseUrl { get; set; } = "";
+    /// <summary>Simulates every gateway that has no keys yet. No money moves; never turn on for real customers.</summary>
+    public bool DemoMode { get; set; }
+    public MoyasarOptions Moyasar { get; set; } = new();
+    public TamaraOptions Tamara { get; set; } = new();
+    public TabbyOptions Tabby { get; set; } = new();
+    public BankOptions Bank { get; set; } = new();
+}
+public class MoyasarOptions { public string BaseUrl { get; set; } = "https://api.moyasar.com/v1"; public string SecretKey { get; set; } = ""; }
+public class TamaraOptions { public string BaseUrl { get; set; } = "https://api-sandbox.tamara.co"; public string ApiToken { get; set; } = ""; }
+public class TabbyOptions { public string BaseUrl { get; set; } = "https://api.tabby.ai"; public string SecretKey { get; set; } = ""; public string MerchantCode { get; set; } = ""; }
+public class BankOptions { public string BankName { get; set; } = ""; public string AccountName { get; set; } = ""; public string Iban { get; set; } = ""; }
 
-public record GatewayCheckout(string InvoiceId, string Url);
-public record GatewayState(GatewayStatus Status, string? PaymentId, long AmountMinor, long FeeMinor, long RefundedMinor, string Currency, string? Failure);
-public record GatewayRefundResult(bool Succeeded, string? Reference, string? Error);
-public record GatewayWebhook(string EventId, string Type, string? InvoiceId);
-public record CheckoutRequest(string Reference, long AmountMinor, string Currency, string Description, string CallbackUrl, string SuccessUrl, string BackUrl, DateTime ExpiresAt);
+public record GatewayStart(bool Ok, string? Reference = null, string? RedirectUrl = null, string? Error = null);
+public record GatewayCheck(PaymentStatus Status, string? PaymentId = null);
+public record CheckoutContext(Payment Payment, Booking Booking, Property Property, User Guest, string BaseUrl)
+{
+    public string ReturnUrl(string outcome = "") => $"{BaseUrl.TrimEnd('/')}/payment/{Payment.Id}{(outcome.Length > 0 ? "?" + outcome : "")}";
+    public string WebhookUrl(string provider) => $"{BaseUrl.TrimEnd('/')}/api/payments/webhook/{provider}";
+}
 
-/// <summary>What the platform needs from a payment provider. Money always lands in the platform's own merchant account.</summary>
+/// <summary>A payment provider. The status is always read back from the provider, never trusted from a redirect or webhook body.</summary>
 public interface IPaymentGateway
 {
-    string Name { get; }
-    bool Configured { get; }
+    string Key { get; }
     IReadOnlyList<PaymentMethod> Methods { get; }
-    Task<GatewayCheckout> CreateCheckout(CheckoutRequest request, CancellationToken ct = default);
-    Task<GatewayState> Fetch(string invoiceId, CancellationToken ct = default);
-    Task<GatewayRefundResult> Refund(string paymentId, long amountMinor, CancellationToken ct = default);
-    /// <summary>Authenticates a webhook. Returns null when it did not come from the provider.</summary>
-    GatewayWebhook? ParseWebhook(string body);
+    bool Linked { get; }
+    Task<GatewayStart> Start(CheckoutContext c);
+    Task<GatewayCheck> Check(Payment p);
+    /// <summary>Returns null on success, otherwise an error code.</summary>
+    Task<string?> Refund(Payment p, decimal amount);
 }
 
-public static class GatewayMoney
+static class Http
 {
-    public static long ToMinor(decimal amount) => (long)Math.Round(amount * 100m, MidpointRounding.AwayFromZero);
-    public static decimal FromMinor(long minor) => minor / 100m;
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    public static long Halalas(decimal sar) => (long)Math.Round(sar * 100m, MidpointRounding.AwayFromZero);
+    public static string? Str(this JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    public static (string first, string last) SplitName(string full)
+    {
+        var parts = (full ?? "").Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        return (parts.ElementAtOrDefault(0) ?? "Guest", parts.ElementAtOrDefault(1) ?? "-");
+    }
+    /// <summary>05xxxxxxxx → +9665xxxxxxxx</summary>
+    public static string E164(string phone) => phone.StartsWith('+') ? phone : phone.StartsWith("05") ? "+966" + phone[1..] : phone.StartsWith("966") ? "+" + phone : phone;
 }
 
-/// <summary>Used until real provider keys are configured: every payment is refused, so no booking can be confirmed without money.</summary>
-public class UnconfiguredGateway : IPaymentGateway
+/// <summary>Moyasar hosted invoices: cards, mada, Apple Pay and STC Pay on one page.</summary>
+public class MoyasarGateway(IHttpClientFactory http, IOptions<PaymentOptions> options, ILogger<MoyasarGateway> log) : IPaymentGateway
 {
-    public string Name => "none";
-    public bool Configured => false;
-    public IReadOnlyList<PaymentMethod> Methods => [];
-    public Task<GatewayCheckout> CreateCheckout(CheckoutRequest request, CancellationToken ct = default) => throw new InvalidOperationException("payments_not_configured");
-    public Task<GatewayState> Fetch(string invoiceId, CancellationToken ct = default) => throw new InvalidOperationException("payments_not_configured");
-    public Task<GatewayRefundResult> Refund(string paymentId, long amountMinor, CancellationToken ct = default) => Task.FromResult(new GatewayRefundResult(false, null, "payments_not_configured"));
-    public GatewayWebhook? ParseWebhook(string body) => null;
-}
-
-/// <summary>Moyasar hosted invoices (mada, cards, Apple Pay). Keys come from Payments__Moyasar__SecretKey and Payments__Moyasar__WebhookSecret.</summary>
-public class MoyasarGateway(HttpClient http, IConfiguration config) : IPaymentGateway
-{
-    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    string SecretKey => config["Payments:Moyasar:SecretKey"] ?? "";
-    string WebhookSecret => config["Payments:Moyasar:WebhookSecret"] ?? "";
-
-    public string Name => "moyasar";
-    public bool Configured => SecretKey.Length > 0 && WebhookSecret.Length > 0;
+    MoyasarOptions O => options.Value.Moyasar;
+    public string Key => "moyasar";
     public IReadOnlyList<PaymentMethod> Methods => [PaymentMethod.Card, PaymentMethod.ApplePay];
+    public bool Linked => O.SecretKey.Length > 0;
 
-    HttpRequestMessage Request(HttpMethod method, string path, object? body = null)
+    HttpRequestMessage Req(HttpMethod m, string path, object? body = null)
     {
-        var request = new HttpRequestMessage(method, "https://api.moyasar.com/v1/" + path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(SecretKey + ":")));
-        if (body != null) request.Content = JsonContent.Create(body);
-        return request;
+        var r = new HttpRequestMessage(m, $"{O.BaseUrl.TrimEnd('/')}/{path}");
+        r.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(O.SecretKey + ":")));
+        if (body != null) r.Content = JsonContent.Create(body);
+        return r;
     }
 
-    public async Task<GatewayCheckout> CreateCheckout(CheckoutRequest r, CancellationToken ct = default)
+    public async Task<GatewayStart> Start(CheckoutContext c)
     {
-        using var response = await http.SendAsync(Request(HttpMethod.Post, "invoices", new Dictionary<string, object>
+        using var res = await http.CreateClient().SendAsync(Req(HttpMethod.Post, "invoices", new Dictionary<string, object>
         {
-            ["amount"] = r.AmountMinor, ["currency"] = r.Currency, ["description"] = r.Description,
-            ["callback_url"] = r.CallbackUrl, ["success_url"] = r.SuccessUrl, ["back_url"] = r.BackUrl,
-            ["expired_at"] = r.ExpiresAt.ToString("O"), ["metadata"] = new Dictionary<string, string> { ["reference"] = r.Reference },
-        }), ct);
-        response.EnsureSuccessStatusCode();
-        var invoice = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
-        return new(invoice.GetProperty("id").GetString()!, invoice.GetProperty("url").GetString()!);
+            ["amount"] = Http.Halalas(c.Payment.Amount), ["currency"] = c.Payment.Currency,
+            ["description"] = $"Deiyar booking {c.Booking.Code}",
+            ["callback_url"] = c.WebhookUrl(Key), ["success_url"] = c.ReturnUrl(), ["back_url"] = c.ReturnUrl("cancelled=1"),
+            ["expired_at"] = c.Payment.ExpiresAt.ToString("O"),
+            ["metadata"] = new Dictionary<string, string> { ["payment_id"] = c.Payment.Id.ToString(), ["booking"] = c.Booking.Code },
+        }));
+        if (!res.IsSuccessStatusCode) { log.LogWarning("Moyasar invoice failed: {Status}", (int)res.StatusCode); return new(false, Error: "gateway_error"); }
+        var inv = await res.Content.ReadFromJsonAsync<JsonElement>(Http.Json);
+        return new(true, inv.Str("id"), inv.Str("url"));
     }
 
-    public async Task<GatewayState> Fetch(string invoiceId, CancellationToken ct = default)
+    public async Task<GatewayCheck> Check(Payment p)
     {
-        using var response = await http.SendAsync(Request(HttpMethod.Get, $"invoices/{Uri.EscapeDataString(invoiceId)}"), ct);
-        response.EnsureSuccessStatusCode();
-        return MapInvoice(await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct));
-    }
-
-    public static GatewayState MapInvoice(JsonElement invoice)
-    {
-        JsonElement? settled = null;
-        if (invoice.TryGetProperty("payments", out var payments) && payments.ValueKind == JsonValueKind.Array)
-            foreach (var p in payments.EnumerateArray())
-                if (p.GetProperty("status").GetString() is "paid" or "captured" or "refunded") settled = p;
-        var status = invoice.GetProperty("status").GetString() switch
+        using var res = await http.CreateClient().SendAsync(Req(HttpMethod.Get, $"invoices/{Uri.EscapeDataString(p.ProviderReference!)}"));
+        if (!res.IsSuccessStatusCode) return new(PaymentStatus.Pending);
+        var inv = await res.Content.ReadFromJsonAsync<JsonElement>(Http.Json);
+        // The invoice must be for exactly what we asked; anything else stays pending for a person to look at.
+        if (inv.TryGetProperty("amount", out var amt) && amt.GetInt64() != Http.Halalas(p.Amount)) return new(PaymentStatus.Pending);
+        string? paymentId = null;
+        if (inv.TryGetProperty("payments", out var pays) && pays.ValueKind == JsonValueKind.Array)
+            foreach (var x in pays.EnumerateArray()) if (x.Str("status") is "paid" or "captured" or "refunded") paymentId = x.Str("id");
+        return inv.Str("status") switch
         {
-            "paid" => GatewayStatus.Paid,
-            "refunded" => GatewayStatus.Refunded,
-            "failed" => GatewayStatus.Failed,
-            "canceled" or "voided" => GatewayStatus.Cancelled,
-            "expired" => GatewayStatus.Expired,
-            _ => GatewayStatus.Initiated,
+            "paid" => new(PaymentStatus.Paid, paymentId),
+            "refunded" => new(PaymentStatus.Refunded, paymentId),
+            "failed" => new(PaymentStatus.Failed),
+            "expired" or "canceled" or "voided" => new(PaymentStatus.Expired),
+            _ => new(PaymentStatus.Pending),
         };
-        long Minor(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : 0;
-        return new(status, settled?.GetProperty("id").GetString(), invoice.GetProperty("amount").GetInt64(),
-            settled is { } a ? Minor(a, "fee") : 0, settled is { } b ? Minor(b, "refunded") : 0, invoice.GetProperty("currency").GetString() ?? "", null);
     }
 
-    public async Task<GatewayRefundResult> Refund(string paymentId, long amountMinor, CancellationToken ct = default)
+    public async Task<string?> Refund(Payment p, decimal amount)
     {
-        using var response = await http.SendAsync(Request(HttpMethod.Post, $"payments/{Uri.EscapeDataString(paymentId)}/refund", new { amount = amountMinor }), ct);
-        return response.IsSuccessStatusCode ? new(true, paymentId, null) : new(false, null, $"gateway_http_{(int)response.StatusCode}");
-    }
-
-    public GatewayWebhook? ParseWebhook(string body)
-    {
-        if (WebhookSecret.Length == 0) return null;
-        try
-        {
-            using var doc = JsonDocument.Parse(body);
-            var root = doc.RootElement;
-            var token = root.TryGetProperty("secret_token", out var t) ? t.GetString() ?? "" : "";
-            if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(token)), SHA256.HashData(Encoding.UTF8.GetBytes(WebhookSecret)))) return null;
-            var invoiceId = root.TryGetProperty("data", out var data) && data.TryGetProperty("invoice_id", out var i) ? i.GetString() : null;
-            return new(root.GetProperty("id").GetString()!, root.GetProperty("type").GetString() ?? "", invoiceId);
-        }
-        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
+        if (p.ProviderPaymentId == null) return "no_payment_id";
+        using var res = await http.CreateClient().SendAsync(Req(HttpMethod.Post, $"payments/{Uri.EscapeDataString(p.ProviderPaymentId)}/refund", new { amount = Http.Halalas(amount) }));
+        return res.IsSuccessStatusCode ? null : $"moyasar_{(int)res.StatusCode}";
     }
 }
 
-/// <summary>A local stand-in for the provider. It moves no money and cannot be enabled in production.</summary>
-public class SandboxGateway(IConfiguration config) : IPaymentGateway
+/// <summary>Tamara pay-in-installments: checkout session → approved order → authorise → capture.</summary>
+public class TamaraGateway(IHttpClientFactory http, IOptions<PaymentOptions> options, ILogger<TamaraGateway> log) : IPaymentGateway
 {
-    public const string ProviderName = "sandbox";
-    readonly ConcurrentDictionary<string, GatewayState> invoices = new();
-    readonly ConcurrentDictionary<string, string> returnUrls = new();
-    string BaseUrl => config["Payments:SandboxBaseUrl"] ?? "http://localhost:5188";
+    TamaraOptions O => options.Value.Tamara;
+    public string Key => "tamara";
+    public IReadOnlyList<PaymentMethod> Methods => [PaymentMethod.Tamara];
+    public bool Linked => O.ApiToken.Length > 0;
 
-    public string Name => ProviderName;
-    public bool Configured => true;
-    public IReadOnlyList<PaymentMethod> Methods => [PaymentMethod.Card, PaymentMethod.ApplePay];
-    public bool FailRefunds { get; set; }
-
-    public Task<GatewayCheckout> CreateCheckout(CheckoutRequest r, CancellationToken ct = default)
+    HttpRequestMessage Req(HttpMethod m, string path, object? body = null)
     {
-        var id = "sbx_" + Guid.NewGuid().ToString("N");
-        invoices[id] = new(GatewayStatus.Initiated, null, r.AmountMinor, 0, 0, r.Currency, null);
-        returnUrls[id] = r.SuccessUrl;
-        return Task.FromResult(new GatewayCheckout(id, $"{BaseUrl}/api/payments/sandbox/{id}"));
+        var r = new HttpRequestMessage(m, $"{O.BaseUrl.TrimEnd('/')}/{path}");
+        r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", O.ApiToken);
+        if (body != null) r.Content = JsonContent.Create(body);
+        return r;
     }
+    static object Money(decimal v) => new { amount = v, currency = "SAR" };
 
-    public Task<GatewayState> Fetch(string invoiceId, CancellationToken ct = default) =>
-        invoices.TryGetValue(invoiceId, out var state) ? Task.FromResult(state) : throw new KeyNotFoundException(invoiceId);
-
-    public Task<GatewayRefundResult> Refund(string paymentId, long amountMinor, CancellationToken ct = default)
+    public async Task<GatewayStart> Start(CheckoutContext c)
     {
-        if (FailRefunds) return Task.FromResult(new GatewayRefundResult(false, null, "sandbox_refund_declined"));
-        var entry = invoices.First(x => x.Value.PaymentId == paymentId);
-        var refunded = entry.Value.RefundedMinor + amountMinor;
-        invoices[entry.Key] = entry.Value with { RefundedMinor = refunded, Status = refunded >= entry.Value.AmountMinor ? GatewayStatus.Refunded : GatewayStatus.Paid };
-        return Task.FromResult(new GatewayRefundResult(true, "sbx_refund_" + Guid.NewGuid().ToString("N")[..12], null));
-    }
-
-    public GatewayWebhook? ParseWebhook(string body)
-    {
-        try
+        if (string.IsNullOrWhiteSpace(c.Guest.Email)) return new(false, Error: "email_required");
+        var (first, last) = Http.SplitName(c.Guest.FullName);
+        var b = c.Booking;
+        using var res = await http.CreateClient().SendAsync(Req(HttpMethod.Post, "checkout", new
         {
-            using var doc = JsonDocument.Parse(body);
-            var root = doc.RootElement;
-            var expected = config["Payments:SandboxWebhookSecret"] ?? "sandbox-webhook-secret";
-            if (root.GetProperty("secret_token").GetString() != expected) return null;
-            return new(root.GetProperty("id").GetString()!, root.GetProperty("type").GetString() ?? "", root.GetProperty("invoice_id").GetString());
-        }
-        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
+            order_reference_id = c.Payment.Id.ToString(), order_number = b.Code, total_amount = Money(c.Payment.Amount),
+            description = $"Deiyar booking {b.Code}", country_code = "SA", payment_type = "PAY_BY_INSTALMENTS", locale = "ar_SA",
+            items = new[] { new { reference_id = b.PropertyId.ToString(), type = "Digital", name = c.Property.Title, sku = c.Property.Code, quantity = 1, total_amount = Money(c.Payment.Amount) } },
+            consumer = new { first_name = first, last_name = last, phone_number = Http.E164(c.Guest.Phone), email = c.Guest.Email },
+            shipping_address = new { first_name = first, last_name = last, line1 = c.Property.Address, city = "Riyadh", country_code = "SA" },
+            tax_amount = Money(b.Vat), shipping_amount = Money(0),
+            merchant_url = new { success = c.ReturnUrl(), failure = c.ReturnUrl("cancelled=1"), cancel = c.ReturnUrl("cancelled=1"), notification = c.WebhookUrl(Key) },
+        }));
+        if (!res.IsSuccessStatusCode) { log.LogWarning("Tamara checkout failed: {Status}", (int)res.StatusCode); return new(false, Error: "gateway_error"); }
+        var j = await res.Content.ReadFromJsonAsync<JsonElement>(Http.Json);
+        return new(true, j.Str("order_id"), j.Str("checkout_url"));
     }
 
-    public void Settle(string invoiceId, GatewayStatus status, long feeMinor = 0, long? amountMinor = null)
+    public async Task<GatewayCheck> Check(Payment p)
     {
-        var state = invoices[invoiceId];
-        invoices[invoiceId] = state with { Status = status, PaymentId = status == GatewayStatus.Paid ? "sbx_pay_" + invoiceId[4..16] : state.PaymentId, FeeMinor = feeMinor, AmountMinor = amountMinor ?? state.AmountMinor };
+        using var res = await http.CreateClient().SendAsync(Req(HttpMethod.Get, $"orders/{Uri.EscapeDataString(p.ProviderReference!)}"));
+        if (!res.IsSuccessStatusCode) return new(PaymentStatus.Pending);
+        var j = await res.Content.ReadFromJsonAsync<JsonElement>(Http.Json);
+        var status = j.Str("status");
+        if (status == "approved")
+        {
+            // Approved by the customer: authorise and capture the full amount now, then read the status again next time.
+            using var auth = await http.CreateClient().SendAsync(Req(HttpMethod.Post, $"orders/{p.ProviderReference}/authorise"));
+            using var cap = await http.CreateClient().SendAsync(Req(HttpMethod.Post, "payments/capture", new { order_id = p.ProviderReference, total_amount = Money(p.Amount), shipping_info = new { shipped_at = DateTime.UtcNow.ToString("O"), shipping_company = "N/A" } }));
+            return cap.IsSuccessStatusCode ? new(PaymentStatus.Paid, p.ProviderReference) : new(PaymentStatus.Pending);
+        }
+        return status switch
+        {
+            "authorised" or "fully_captured" or "partially_captured" => new(PaymentStatus.Paid, p.ProviderReference),
+            "fully_refunded" => new(PaymentStatus.Refunded, p.ProviderReference),
+            "declined" or "expired" or "canceled" => new(PaymentStatus.Failed),
+            _ => new(PaymentStatus.Pending),
+        };
     }
 
-    public string? ReturnUrl(string invoiceId) => returnUrls.GetValueOrDefault(invoiceId);
+    public async Task<string?> Refund(Payment p, decimal amount)
+    {
+        using var res = await http.CreateClient().SendAsync(Req(HttpMethod.Post, $"payments/simplified-refund/{p.ProviderReference}", new { total_amount = Money(amount), comment = "Booking cancellation" }));
+        return res.IsSuccessStatusCode ? null : $"tamara_{(int)res.StatusCode}";
+    }
+}
+
+/// <summary>Tabby pay-later: checkout session → AUTHORIZED payment → capture.</summary>
+public class TabbyGateway(IHttpClientFactory http, IOptions<PaymentOptions> options, ILogger<TabbyGateway> log) : IPaymentGateway
+{
+    TabbyOptions O => options.Value.Tabby;
+    public string Key => "tabby";
+    public IReadOnlyList<PaymentMethod> Methods => [PaymentMethod.Tabby];
+    public bool Linked => O.SecretKey.Length > 0 && O.MerchantCode.Length > 0;
+
+    HttpRequestMessage Req(HttpMethod m, string path, object? body = null)
+    {
+        var r = new HttpRequestMessage(m, $"{O.BaseUrl.TrimEnd('/')}/{path}");
+        r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", O.SecretKey);
+        if (body != null) r.Content = JsonContent.Create(body);
+        return r;
+    }
+
+    public async Task<GatewayStart> Start(CheckoutContext c)
+    {
+        if (string.IsNullOrWhiteSpace(c.Guest.Email)) return new(false, Error: "email_required");
+        var b = c.Booking;
+        using var res = await http.CreateClient().SendAsync(Req(HttpMethod.Post, "api/v2/checkout", new
+        {
+            payment = new
+            {
+                amount = c.Payment.Amount.ToString("0.00"), currency = "SAR", description = $"Deiyar booking {b.Code}",
+                buyer = new { phone = Http.E164(c.Guest.Phone), email = c.Guest.Email, name = c.Guest.FullName },
+                order = new { reference_id = c.Payment.Id.ToString(), items = new[] { new { title = c.Property.Title, quantity = 1, unit_price = c.Payment.Amount.ToString("0.00"), category = "Travel" } } },
+                buyer_history = new { registered_since = c.Guest.CreatedAt.ToString("O"), loyalty_level = 0 },
+                shipping_address = new { city = "Riyadh", address = c.Property.Address, zip = "00000" },
+            },
+            lang = "ar", merchant_code = O.MerchantCode,
+            merchant_urls = new { success = c.ReturnUrl(), cancel = c.ReturnUrl("cancelled=1"), failure = c.ReturnUrl("cancelled=1") },
+        }));
+        if (!res.IsSuccessStatusCode) { log.LogWarning("Tabby checkout failed: {Status}", (int)res.StatusCode); return new(false, Error: "gateway_error"); }
+        var j = await res.Content.ReadFromJsonAsync<JsonElement>(Http.Json);
+        if (j.Str("status") == "rejected") return new(false, Error: "tabby_rejected");
+        var url = j.TryGetProperty("configuration", out var cfg) && cfg.TryGetProperty("available_products", out var ap) && ap.TryGetProperty("installments", out var inst)
+            && inst.ValueKind == JsonValueKind.Array && inst.GetArrayLength() > 0 ? inst[0].Str("web_url") : null;
+        var paymentId = j.TryGetProperty("payment", out var pay) ? pay.Str("id") : null;
+        return url == null ? new(false, Error: "tabby_rejected") : new(true, paymentId, url);
+    }
+
+    public async Task<GatewayCheck> Check(Payment p)
+    {
+        using var res = await http.CreateClient().SendAsync(Req(HttpMethod.Get, $"api/v2/payments/{Uri.EscapeDataString(p.ProviderReference!)}"));
+        if (!res.IsSuccessStatusCode) return new(PaymentStatus.Pending);
+        var j = await res.Content.ReadFromJsonAsync<JsonElement>(Http.Json);
+        switch (j.Str("status"))
+        {
+            case "AUTHORIZED":
+                using (var cap = await http.CreateClient().SendAsync(Req(HttpMethod.Post, $"api/v2/payments/{p.ProviderReference}/captures", new { amount = p.Amount.ToString("0.00") })))
+                    return cap.IsSuccessStatusCode ? new(PaymentStatus.Paid, p.ProviderReference) : new(PaymentStatus.Pending);
+            case "CLOSED": return new(PaymentStatus.Paid, p.ProviderReference);
+            case "REJECTED": case "EXPIRED": return new(PaymentStatus.Failed);
+            default: return new(PaymentStatus.Pending);
+        }
+    }
+
+    public async Task<string?> Refund(Payment p, decimal amount)
+    {
+        using var res = await http.CreateClient().SendAsync(Req(HttpMethod.Post, $"api/v2/payments/{p.ProviderReference}/refunds", new { amount = amount.ToString("0.00") }));
+        return res.IsSuccessStatusCode ? null : $"tabby_{(int)res.StatusCode}";
+    }
+}
+
+/// <summary>Stand-in for any gateway without keys while Payments:DemoMode is on. The guest picks "paid" or "declined" on /payment/demo.</summary>
+public class DemoGateway : IPaymentGateway
+{
+    public string Key => "demo";
+    public IReadOnlyList<PaymentMethod> Methods => [PaymentMethod.Card, PaymentMethod.ApplePay, PaymentMethod.Tamara, PaymentMethod.Tabby];
+    public bool Linked => false;
+    public Task<GatewayStart> Start(CheckoutContext c) =>
+        Task.FromResult(new GatewayStart(true, "demo_" + c.Payment.Id.ToString("N")[..12], $"{c.BaseUrl.TrimEnd('/')}/payment/demo/{c.Payment.Id}"));
+    public Task<GatewayCheck> Check(Payment p) => Task.FromResult(new GatewayCheck(p.Status, p.ProviderPaymentId));
+    public Task<string?> Refund(Payment p, decimal amount) => Task.FromResult<string?>(null);
 }
