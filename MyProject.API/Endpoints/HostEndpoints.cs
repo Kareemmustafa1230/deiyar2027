@@ -10,7 +10,16 @@ public record PropertyReq(
     string Title, string Description, int CityId, int DistrictId, string Address, double Lat, double Lng,
     int TypeId, Direction Direction, int Area, int Rooms, int MasterRooms, int SingleBeds, int DoubleBeds, int Bathrooms,
     int Pools, int Capacity, decimal PricePerNight, int DiscountPercent, decimal? Deposit, bool FreeCancellation,
-    string CancellationPolicy, string CheckInTime, string CheckOutTime, string? VideoUrl, List<string> Images, List<int> LookupIds);
+    string CancellationPolicy, string CheckInTime, string CheckOutTime, string? VideoUrl, List<string> Images, List<int> LookupIds,
+    string? PermitNumber = null, int? CancellationPolicyId = null, List<PropertyDocReq>? Documents = null);
+public record PropertyDocReq(PropertyDocumentKind Kind, Guid FileId, string? Note);
+public record GuestRateReq(int Score, string Comment);
+/// <summary>Applies to every night from From to To (inclusive), optionally only on the given weekdays (0 = Sunday).</summary>
+/// <summary>Seven entries, Sunday..Saturday; null = use the base price that day.</summary>
+public record WeekdayPricesReq(List<decimal?> Prices);
+public record SeasonReq(string Name, DateOnly From, DateOnly To, decimal Price, List<int>? Weekdays);
+public record DiscountRuleReq(string Name, decimal Percent, string StartTime, string? EndTime, int DaysAhead, List<int>? Weekdays, bool IsActive);
+public record CalendarReq(DateOnly From, DateOnly To, decimal? Price, bool ResetPrice, bool? Blocked, List<int>? Weekdays);
 
 public record ServiceBookingReq(Guid ServiceId, Guid PropertyId, DateTime ScheduledAt, string? Notes);
 public record RateReq(int Rating, string? Comment);
@@ -29,11 +38,32 @@ public static class HostEndpoints
         x.CheckInTime = r.CheckInTime; x.CheckOutTime = r.CheckOutTime; x.VideoUrl = r.VideoUrl;
         x.Lookups = lookups;
         x.Images = r.Images.Select((u, i) => new PropertyImage { Url = u, Order = i }).ToList();
+        x.PermitNumber = r.PermitNumber?.Trim();
+        x.CancellationPolicyId = r.CancellationPolicyId;
+    }
+
+    /// <summary>Server-side submission checks: images, permit document and a valid policy (UI checks are only a convenience).</summary>
+    static async Task<string?> Validate(PropertyReq r, Guid host, AppDb db, PricingService pricing, PrivateFiles files)
+    {
+        if (string.IsNullOrWhiteSpace(r.Title)) return "title_required";
+        if (r.Images.Count < (int)await pricing.Setting("minPropertyImages", 1)) return "not_enough_images";
+        var docs = r.Documents ?? [];
+        if (await BookingOps.Flag(db, "requirePropertyPermit") && !docs.Any(d => d.Kind == PropertyDocumentKind.Permit)) return "permit_required";
+        if (!await files.OwnsAll(docs.Select(d => d.FileId), host)) return "invalid_files";
+        if (r.CancellationPolicyId is { } pid && !await db.CancellationPolicies.AnyAsync(c => c.Id == pid && c.IsActive)) return "invalid_policy";
+        return null;
+    }
+
+    static async Task NotifyAdmins(AppDb db, Notifier notify, string title, Property x)
+    {
+        foreach (var admin in await db.Users.Where(u => u.Role == UserRole.Admin && u.IsActive).Select(u => u.Id).ToListAsync())
+            await notify.Send(admin, title, $"{x.Title} ({x.Code})", "property", $"/admin/properties?id={x.Id}");
     }
 
     public static void MapHost(this WebApplication app)
     {
-        var g = app.MapGroup("/api/host").RequireAuthorization(pol => pol.RequireRole("Host", "Admin"));
+        // Unit owners only: the platform owner manages listings from /api/admin, never through the host panel.
+        var g = app.MapGroup("/api/host").RequireAuthorization(pol => pol.RequireRole("Host"));
 
         g.MapGet("/dashboard", async (ClaimsPrincipal p, AppDb db) =>
         {
@@ -72,9 +102,161 @@ public static class HostEndpoints
         g.MapGet("/properties", async (ClaimsPrincipal p, AppDb db) =>
             await db.Properties.Where(x => x.HostId == p.UserId()).OrderByDescending(x => x.CreatedAt).Select(Map.Card).ToListAsync());
 
-        g.MapGet("/properties/{id:guid}", async (Guid id, ClaimsPrincipal p, AppDb db) =>
+        // What a listing needs before it can be submitted (set by the admin).
+        g.MapGet("/requirements", async (AppDb db, PricingService pricing) => new
         {
-            var x = await db.Properties.Include(x => x.Images).Include(x => x.Lookups).FirstOrDefaultAsync(x => x.Id == id && x.HostId == p.UserId());
+            minImages = (int)await pricing.Setting("minPropertyImages", 1),
+            permitRequired = await BookingOps.Flag(db, "requirePropertyPermit"),
+            policies = await db.CancellationPolicies.Where(x => x.IsActive).OrderByDescending(x => x.IsDefault).ThenBy(x => x.NameAr)
+                .Select(x => new { x.Id, x.NameAr, x.NameEn, x.Description, x.IsDefault, rules = x.Rules.OrderBy(r => r.CancelledBy).ThenByDescending(r => r.MinHoursBeforeCheckIn).ToList() }).ToListAsync(),
+        });
+
+        // ---- Unit calendar: nightly prices and closed nights ----
+        g.MapGet("/properties/{id:guid}/calendar", async (Guid id, DateOnly from, DateOnly to, ClaimsPrincipal p, AppDb db, PricingService pricing) =>
+        {
+            var x = await db.Properties.FirstOrDefaultAsync(x => x.Id == id && x.HostId == p.UserId());
+            if (x == null) return Results.NotFound();
+            if (to < from || to.DayNumber - from.DayNumber > 120) return Results.BadRequest(new { error = "invalid_range" });
+            var blocked = (await db.PropertyDays.Where(d => d.PropertyId == id && d.Date >= from && d.Date <= to && d.Blocked).Select(d => d.Date).ToListAsync()).ToHashSet();
+            var nights = await pricing.NightsAsync(x, from, to.AddDays(1));
+            var stays = await db.Bookings.Where(b => b.PropertyId == id && b.Status != BookingStatus.Cancelled && b.CheckIn <= to && b.CheckOut > from)
+                .Select(b => new { b.Id, b.Code, b.CheckIn, b.CheckOut, b.Status, guest = b.Guest!.FullName }).ToListAsync();
+            return Results.Ok(new
+            {
+                x.Id, x.Title, basePrice = x.PricePerNight, x.DiscountPercent, effectivePrice = x.EffectivePrice,
+                // Lets the page show, for any night, what the guest pays, the platform's share and the host's net.
+                fees = new
+                {
+                    serviceFeePercent = await pricing.Setting("serviceFeePercent", 5),
+                    vatPercent = await pricing.Setting("vatPercent", 15),
+                    hostCommissionPercent = await pricing.Setting("hostCommissionPercent", 0),
+                },
+                days = nights.Select(n =>
+                {
+                    var stay = stays.FirstOrDefault(b => b.CheckIn <= n.Date && b.CheckOut > n.Date);
+                    return new
+                    {
+                        date = n.Date, price = n.Price, beforeDiscount = n.BeforeDiscount, source = n.Source, custom = n.Source == "custom", season = n.Season,
+                        discountPercent = n.DiscountPercent, discount = n.Discount, blocked = blocked.Contains(n.Date),
+                        booking = stay == null ? null : new { stay.Id, stay.Code, stay.Status, stay.guest, first = stay.CheckIn == n.Date },
+                    };
+                }),
+            });
+        });
+
+        // ---- Standing weekday prices (e.g. weekends dearer), applied every week ----
+        g.MapGet("/properties/{id:guid}/weekday-prices", async (Guid id, ClaimsPrincipal p, AppDb db) =>
+        {
+            var x = await db.Properties.FirstOrDefaultAsync(x => x.Id == id && x.HostId == p.UserId());
+            if (x == null) return Results.NotFound();
+            var map = await db.WeekdayPrices.Where(w => w.PropertyId == id).ToDictionaryAsync(w => w.Weekday, w => w.Price);
+            return Results.Ok(new { basePrice = x.EffectivePrice, prices = Enumerable.Range(0, 7).Select(d => map.TryGetValue(d, out var v) ? (decimal?)v : null) });
+        });
+
+        g.MapPut("/properties/{id:guid}/weekday-prices", async (Guid id, WeekdayPricesReq r, ClaimsPrincipal p, AppDb db) =>
+        {
+            if (!await db.Properties.AnyAsync(x => x.Id == id && x.HostId == p.UserId())) return Results.NotFound();
+            if (r.Prices is not { Count: 7 } || r.Prices.Any(v => v is <= 0 or > 1_000_000)) return Results.BadRequest(new { error = "invalid_price" });
+            await db.WeekdayPrices.Where(w => w.PropertyId == id).ExecuteDeleteAsync();
+            for (var d = 0; d < 7; d++)
+                if (r.Prices[d] is { } v) db.WeekdayPrices.Add(new PropertyWeekdayPrice { PropertyId = id, Weekday = d, Price = Math.Round(v, 2) });
+            await db.SaveChangesAsync();
+            return Results.Ok();
+        });
+
+        // ---- Seasons (named periods with their own nightly price) ----
+        g.MapGet("/properties/{id:guid}/seasons", async (Guid id, ClaimsPrincipal p, AppDb db) =>
+            await db.Properties.AnyAsync(x => x.Id == id && x.HostId == p.UserId())
+                ? Results.Ok(await db.PropertySeasons.Where(s => s.PropertyId == id).OrderBy(s => s.From).ToListAsync()) : Results.NotFound());
+
+        async Task<IResult> SaveSeason(Guid id, int? sid, SeasonReq r, ClaimsPrincipal p, AppDb db)
+        {
+            if (!await db.Properties.AnyAsync(x => x.Id == id && x.HostId == p.UserId())) return Results.NotFound();
+            if (string.IsNullOrWhiteSpace(r.Name)) return Results.BadRequest(new { error = "name_required" });
+            if (r.To < r.From || r.To.DayNumber - r.From.DayNumber > 366) return Results.BadRequest(new { error = "invalid_range" });
+            if (r.Price <= 0 || r.Price > 1_000_000) return Results.BadRequest(new { error = "invalid_price" });
+            var season = sid == null ? new PropertySeason { PropertyId = id } : await db.PropertySeasons.FirstOrDefaultAsync(s => s.Id == sid && s.PropertyId == id);
+            if (season == null) return Results.NotFound();
+            season.Name = r.Name.Trim(); season.From = r.From; season.To = r.To; season.Price = Math.Round(r.Price, 2);
+            season.Weekdays = (r.Weekdays ?? []).Where(d => d is >= 0 and <= 6).Distinct().ToList();
+            if (sid == null) db.PropertySeasons.Add(season);
+            await db.SaveChangesAsync();
+            return Results.Ok(season);
+        }
+        g.MapPost("/properties/{id:guid}/seasons", (Guid id, SeasonReq r, ClaimsPrincipal p, AppDb db) => SaveSeason(id, null, r, p, db));
+        g.MapPut("/properties/{id:guid}/seasons/{sid:int}", (Guid id, int sid, SeasonReq r, ClaimsPrincipal p, AppDb db) => SaveSeason(id, sid, r, p, db));
+        g.MapDelete("/properties/{id:guid}/seasons/{sid:int}", async (Guid id, int sid, ClaimsPrincipal p, AppDb db) =>
+        {
+            var n = await db.PropertySeasons.Where(s => s.Id == sid && s.PropertyId == id && db.Properties.Any(x => x.Id == id && x.HostId == p.UserId())).ExecuteDeleteAsync();
+            return n == 0 ? Results.NotFound() : Results.Ok();
+        });
+
+        // ---- Automatic daily discounts ----
+        g.MapGet("/properties/{id:guid}/discounts", async (Guid id, ClaimsPrincipal p, AppDb db) =>
+            await db.Properties.AnyAsync(x => x.Id == id && x.HostId == p.UserId())
+                ? Results.Ok(await db.DiscountRules.Where(r => r.PropertyId == id).OrderBy(r => r.StartTime).ToListAsync()) : Results.NotFound());
+
+        async Task<IResult> SaveRule(Guid id, int? rid, DiscountRuleReq r, ClaimsPrincipal p, AppDb db)
+        {
+            if (!await db.Properties.AnyAsync(x => x.Id == id && x.HostId == p.UserId())) return Results.NotFound();
+            if (r.Percent is < 1 or > 90) return Results.BadRequest(new { error = "invalid_percent" });
+            if (!TimeOnly.TryParse(r.StartTime, out var st) || (r.EndTime is { Length: > 0 } e && (!TimeOnly.TryParse(e, out var et) || et <= st)))
+                return Results.BadRequest(new { error = "invalid_time" });
+            if (r.DaysAhead is < 0 or > 7) return Results.BadRequest(new { error = "invalid_range" });
+            var rule = rid == null ? new PropertyDiscountRule { PropertyId = id } : await db.DiscountRules.FirstOrDefaultAsync(x => x.Id == rid && x.PropertyId == id);
+            if (rule == null) return Results.NotFound();
+            rule.Name = string.IsNullOrWhiteSpace(r.Name) ? "خصم اللحظة الأخيرة" : r.Name.Trim();
+            rule.Percent = Math.Round(r.Percent, 1); rule.StartTime = st.ToString("HH:mm");
+            rule.EndTime = r.EndTime is { Length: > 0 } e2 ? TimeOnly.Parse(e2).ToString("HH:mm") : null;
+            rule.DaysAhead = r.DaysAhead; rule.IsActive = r.IsActive;
+            rule.Weekdays = (r.Weekdays ?? []).Where(d => d is >= 0 and <= 6).Distinct().ToList();
+            if (rid == null) db.DiscountRules.Add(rule);
+            await db.SaveChangesAsync();
+            return Results.Ok(rule);
+        }
+        g.MapPost("/properties/{id:guid}/discounts", (Guid id, DiscountRuleReq r, ClaimsPrincipal p, AppDb db) => SaveRule(id, null, r, p, db));
+        g.MapPut("/properties/{id:guid}/discounts/{rid:int}", (Guid id, int rid, DiscountRuleReq r, ClaimsPrincipal p, AppDb db) => SaveRule(id, rid, r, p, db));
+        g.MapDelete("/properties/{id:guid}/discounts/{rid:int}", async (Guid id, int rid, ClaimsPrincipal p, AppDb db) =>
+        {
+            var n = await db.DiscountRules.Where(r => r.Id == rid && r.PropertyId == id && db.Properties.Any(x => x.Id == id && x.HostId == p.UserId())).ExecuteDeleteAsync();
+            return n == 0 ? Results.NotFound() : Results.Ok();
+        });
+
+        g.MapPut("/properties/{id:guid}/calendar", async (Guid id, CalendarReq r, ClaimsPrincipal p, AppDb db) =>
+        {
+            var x = await db.Properties.FirstOrDefaultAsync(x => x.Id == id && x.HostId == p.UserId());
+            if (x == null) return Results.NotFound();
+            var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(3));
+            if (r.To < r.From || r.To.DayNumber - r.From.DayNumber > 366 || r.To < today) return Results.BadRequest(new { error = "invalid_range" });
+            if (r.Price is { } pr && (pr <= 0 || pr > 1_000_000)) return Results.BadRequest(new { error = "invalid_price" });
+            var from = r.From < today ? today : r.From;
+            var existing = await db.PropertyDays.Where(d => d.PropertyId == id && d.Date >= from && d.Date <= r.To).ToDictionaryAsync(d => d.Date);
+            var bookedNights = new HashSet<DateOnly>();
+            if (r.Blocked == true)
+                foreach (var b in await db.Bookings.Where(b => b.PropertyId == id && b.Status != BookingStatus.Cancelled && b.CheckIn <= r.To && b.CheckOut > from).ToListAsync())
+                    for (var d = b.CheckIn; d < b.CheckOut; d = d.AddDays(1)) bookedNights.Add(d);
+            int changed = 0, skipped = 0;
+            for (var d = from; d <= r.To; d = d.AddDays(1))
+            {
+                if (r.Weekdays is { Count: > 0 } w && !w.Contains((int)d.DayOfWeek)) continue;
+                // A night that is already booked cannot be closed (cancel the booking instead).
+                if (r.Blocked == true && bookedNights.Contains(d)) { skipped++; continue; }
+                if (!existing.TryGetValue(d, out var day)) { day = new PropertyDay { PropertyId = id, Date = d }; db.PropertyDays.Add(day); existing[d] = day; }
+                if (r.ResetPrice) day.Price = null; else if (r.Price is { } price) day.Price = Math.Round(price, 2);
+                if (r.Blocked is { } bl) day.Blocked = bl;
+                if (day.Price == null && !day.Blocked) db.PropertyDays.Remove(day);
+                changed++;
+            }
+            await db.SaveChangesAsync();
+            return Results.Ok(new { changed, skipped });
+        });
+
+        g.MapGet("/properties/review-status", async (ClaimsPrincipal p, AppDb db) =>
+            await db.Properties.Where(x => x.HostId == p.UserId()).Select(x => new { x.Id, x.Status, x.ReviewReason, x.ReviewedAt, docs = x.Documents.Count }).ToListAsync());
+
+        g.MapGet("/properties/{id:guid}", async (Guid id, ClaimsPrincipal p, AppDb db, PrivateFiles files) =>
+        {
+            var x = await db.Properties.Include(x => x.Images).Include(x => x.Lookups).Include(x => x.Documents).FirstOrDefaultAsync(x => x.Id == id && x.HostId == p.UserId());
             if (x == null) return Results.NotFound();
             return Results.Ok(new
             {
@@ -82,29 +264,48 @@ public static class HostEndpoints
                 x.Rooms, x.MasterRooms, x.SingleBeds, x.DoubleBeds, x.Bathrooms, x.Pools, x.Capacity, x.PricePerNight, x.DiscountPercent,
                 x.Deposit, x.FreeCancellation, x.CancellationPolicy, x.CheckInTime, x.CheckOutTime, x.VideoUrl, x.Status,
                 images = x.Images.OrderBy(i => i.Order).Select(i => i.Url), lookupIds = x.Lookups.Select(l => l.Id),
+                x.PermitNumber, x.CancellationPolicyId, x.ReviewReason,
+                documents = (await files.Views(x.Documents.Select(d => d.FileId))).Select(f => new { kind = x.Documents.First(d => d.FileId == f.Id).Kind, fileId = f.Id, file = f }),
             });
         });
 
-        g.MapPost("/properties", async (PropertyReq r, ClaimsPrincipal p, AppDb db, Notifier notify) =>
+        g.MapPost("/properties", async (PropertyReq r, ClaimsPrincipal p, AppDb db, Notifier notify, PricingService pricing, PrivateFiles files) =>
         {
-            var x = new Property { HostId = p.UserId(), Code = $"DY{Random.Shared.Next(10000, 99999)}", Status = PropertyStatus.Pending };
+            if (await Validate(r, p.UserId(), db, pricing, files) is { } err) return Results.BadRequest(new { error = err });
+            var x = new Property { HostId = p.UserId(), Code = $"DY{Random.Shared.Next(10000, 99999)}", Status = PropertyStatus.Pending, SubmittedAt = DateTime.UtcNow };
             Apply(x, r, await db.Lookups.Where(l => r.LookupIds.Contains(l.Id)).ToListAsync());
+            x.Documents = (r.Documents ?? []).Select(d => new PropertyDocument { Kind = d.Kind, FileId = d.FileId, Note = d.Note }).ToList();
             db.Properties.Add(x);
             await db.SaveChangesAsync();
-            foreach (var admin in await db.Users.Where(u => u.Role == UserRole.Admin).Select(u => u.Id).ToListAsync())
-                await notify.Send(admin, "عقار جديد بانتظار المراجعة", $"{x.Title} ({x.Code})", "property", "/admin/properties");
+            await NotifyAdmins(db, notify, "وحدة جديدة بانتظار المراجعة", x);
             return Results.Ok(new { x.Id, x.Code });
         });
 
-        g.MapPut("/properties/{id:guid}", async (Guid id, PropertyReq r, ClaimsPrincipal p, AppDb db) =>
+        g.MapPut("/properties/{id:guid}", async (Guid id, PropertyReq r, ClaimsPrincipal p, AppDb db, Notifier notify, PricingService pricing, PrivateFiles files, AuditService audit) =>
         {
-            var x = await db.Properties.Include(x => x.Images).Include(x => x.Lookups).FirstOrDefaultAsync(x => x.Id == id && x.HostId == p.UserId());
+            var x = await db.Properties.Include(x => x.Images).Include(x => x.Lookups).Include(x => x.Documents).FirstOrDefaultAsync(x => x.Id == id && x.HostId == p.UserId());
             if (x == null) return Results.NotFound();
+            if (await Validate(r, p.UserId(), db, pricing, files) is { } err) return Results.BadRequest(new { error = err });
+            // Changes to what the admin verified (photos, documents, location, identity of the unit) send it back to review.
+            var material = x.Title != r.Title || x.Address != r.Address || x.TypeId != r.TypeId || x.CityId != r.CityId || x.DistrictId != r.DistrictId
+                || Math.Abs(x.Lat - r.Lat) > 0.0005 || Math.Abs(x.Lng - r.Lng) > 0.0005 || (x.PermitNumber ?? "") != (r.PermitNumber ?? "").Trim()
+                || !x.Images.OrderBy(i => i.Order).Select(i => i.Url).SequenceEqual(r.Images)
+                || !x.Documents.Select(d => d.FileId).OrderBy(g => g).SequenceEqual((r.Documents ?? []).Select(d => d.FileId).OrderBy(g => g));
             db.PropertyImages.RemoveRange(x.Images);
+            var keep = (r.Documents ?? []).Select(d => d.FileId).ToHashSet();
+            db.PropertyDocuments.RemoveRange(x.Documents.Where(d => !keep.Contains(d.FileId)));
+            foreach (var d in (r.Documents ?? []).Where(d => !x.Documents.Any(o => o.FileId == d.FileId)))
+                x.Documents.Add(new PropertyDocument { Kind = d.Kind, FileId = d.FileId, Note = d.Note });
             Apply(x, r, await db.Lookups.Where(l => r.LookupIds.Contains(l.Id)).ToListAsync());
-            if (x.Status == PropertyStatus.Rejected) x.Status = PropertyStatus.Pending;
+            var resubmit = x.Status == PropertyStatus.Rejected || (material && x.Status is PropertyStatus.Approved or PropertyStatus.Hidden && x.ReviewedById != null);
+            if (resubmit)
+            {
+                audit.Log("property.resubmit", "property", id, x.Status == PropertyStatus.Rejected ? "أعاد المالك الإرسال بعد الرفض" : "تعديل جوهري: عادت للمراجعة");
+                x.Status = PropertyStatus.Pending; x.SubmittedAt = DateTime.UtcNow;
+            }
             await db.SaveChangesAsync();
-            return Results.Ok();
+            if (resubmit) await NotifyAdmins(db, notify, "وحدة معدّلة بانتظار المراجعة", x);
+            return Results.Ok(new { x.Status });
         });
 
         g.MapPost("/properties/{id:guid}/toggle-hidden", async (Guid id, ClaimsPrincipal p, AppDb db) =>
@@ -143,6 +344,26 @@ public static class HostEndpoints
             return (await list.WithDetails().OrderByDescending(b => b.CheckIn).ToListAsync()).Select(GuestEndpoints.BookingView);
         });
 
+        g.MapPost("/bookings/{id:guid}/cancel", async (Guid id, CancelReq req, ClaimsPrincipal p, AppDb db, CancellationService cancellation, LedgerService ledger, Notifier notify, AuditService audit, PaymentService payments) =>
+        {
+            var b = await db.Bookings.Include(x => x.Property).FirstOrDefaultAsync(x => x.Id == id && x.Property!.HostId == p.UserId());
+            if (b == null) return Results.NotFound();
+            if (string.IsNullOrWhiteSpace(req.Reason)) return Results.BadRequest(new { error = "reason_required" });
+            audit.Log("booking.host_cancel", "booking", id, $"إلغاء من المالك: {req.Reason}");
+            return await BookingOps.Cancel(b, CancelledBy.Host, p.UserId(), req.Reason, db, cancellation, ledger, notify, payments);
+        });
+
+        g.MapPost("/bookings/{id:guid}/rate-guest", async (Guid id, GuestRateReq req, ClaimsPrincipal p, AppDb db) =>
+        {
+            var b = await db.Bookings.FirstOrDefaultAsync(x => x.Id == id && x.Property!.HostId == p.UserId());
+            if (b == null) return Results.NotFound();
+            if (b.Status != BookingStatus.Completed) return Results.BadRequest(new { error = "not_completed" });
+            if (await db.GuestRatings.AnyAsync(r => r.BookingId == id)) return Results.Conflict(new { error = "already_rated" });
+            db.GuestRatings.Add(new GuestRating { BookingId = id, HostId = p.UserId(), GuestId = b.GuestId, Score = Math.Clamp(req.Score, 1, 5), Comment = req.Comment?.Trim() ?? "" });
+            await db.SaveChangesAsync();
+            return Results.Ok();
+        });
+
         // Handover: host confirms the guest received the unit, later marks the stay complete.
         g.MapPost("/bookings/{id:guid}/{action}", async (Guid id, string action, ClaimsPrincipal p, AppDb db, Notifier notify) =>
         {
@@ -152,11 +373,11 @@ public static class HostEndpoints
             {
                 case "checkin" when b.Status == BookingStatus.Confirmed:
                     b.Status = BookingStatus.CheckedIn;
-                    await notify.Send(b.GuestId, "تم تسليم الوحدة", $"أهلاً بك في {b.Property!.Title}! نتمنى لك إقامة سعيدة.", "booking", "/bookings");
+                    await notify.Send(b.GuestId, "تم استلام الوحدة", $"أهلًا بك في {b.Property!.Title}! نتمنى لك إقامة سعيدة.", "booking", "/bookings");
                     break;
                 case "complete" when b.Status == BookingStatus.CheckedIn:
                     b.Status = BookingStatus.Completed;
-                    await notify.Send(b.GuestId, "كيف كانت إقامتك؟", $"شاركنا تقييمك لـ {b.Property!.Title}", "review", "/bookings");
+                    await notify.Send(b.GuestId, "ما رأيك في إقامتك؟", $"قيّم {b.Property!.Title} وأخبرنا عن تجربتك", "review", "/bookings");
                     break;
                 default: return Results.BadRequest(new { error = "invalid_transition" });
             }
@@ -202,7 +423,7 @@ public static class HostEndpoints
         });
 
         g.MapGet("/reviews", async (ClaimsPrincipal p, AppDb db) =>
-            await db.Reviews.Where(r => db.Properties.Any(x => x.Id == r.PropertyId && x.HostId == p.UserId()))
+            await db.Reviews.Where(r => !r.IsHidden && db.Properties.Any(x => x.Id == r.PropertyId && x.HostId == p.UserId()))
                 .OrderByDescending(r => r.CreatedAt).Select(r => new
                 {
                     r.Id, r.Overall, r.Comment, r.HostReply, r.CreatedAt, guest = r.Guest!.FullName,

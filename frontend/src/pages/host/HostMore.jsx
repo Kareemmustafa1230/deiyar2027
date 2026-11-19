@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { CalendarClock, Clock, Download, FileText, MessageSquare, Printer, Search, Send, Star, User, XCircle } from 'lucide-react'
+import { CalendarClock, Clock, Download, FileText, Printer, Search, Star, User, XCircle } from 'lucide-react'
 import { DashHeader, Table } from '../../components/DashLayout'
 import { ChartTip } from './HostPages'
 import { Confirm, Empty, Img, Modal, PageLoader, StatCard, StatusBadge, Stars, Tabs, Spinner } from '../../components/ui'
 import { api, qs } from '../../lib/api'
 import { useFetch, useMeta, useToast } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
+import Select from '../../components/Select'
+import { Chat } from '../Messages'
 
 function BookService({ service, onClose, onDone }) {
   const { data: props } = useFetch('/api/host/properties')
@@ -16,7 +18,7 @@ function BookService({ service, onClose, onDone }) {
   const [busy, setBusy] = useState(false)
   const times = ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00']
   return (
-    <Modal open={!!service} onClose={onClose} title={t('حجز خدمة', 'Book a service')}>
+    <Modal open={!!service} onClose={onClose} title={t('احجز خدمة', 'Book a service')}>
       {service && (
         <div className="space-y-4">
           <div className="flex gap-3 rounded-2xl bg-sand p-3">
@@ -24,26 +26,26 @@ function BookService({ service, onClose, onDone }) {
             <div><b>{service.title}</b><div className="text-sm text-ink/60">{service.provider.fullName}</div><div className="text-sm font-semibold">{money(service.price)}</div></div>
           </div>
           <div>
-            <label className="label">{t('العقار', 'Property')}</label>
-            <select className="input" value={f.propertyId} onChange={(e) => setF({ ...f, propertyId: e.target.value })}>
-              <option value="">{t('اختر العقار', 'Choose property')}</option>
+            <label className="label">{t('المكان', 'Property')}</label>
+            <Select className="input" value={f.propertyId} onChange={(e) => setF({ ...f, propertyId: e.target.value })}>
+              <option value="">{t('اختر المكان', 'Choose property')}</option>
               {props?.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
-            </select>
+            </Select>
           </div>
           <div><label className="label">{t('التاريخ', 'Date')}</label><input type="date" className="input" min={new Date().toISOString().slice(0, 10)} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></div>
           <div>
-            <label className="label">{t('الوقت المتاح', 'Available time')}</label>
+            <label className="label">{t('الأوقات المتاحة', 'Available time')}</label>
             <div className="grid grid-cols-3 gap-2">{times.map((x) => <button key={x} className={`chip justify-center ${f.time === x ? 'chip-on' : ''}`} onClick={() => setF({ ...f, time: x })}>{x}</button>)}</div>
           </div>
-          <textarea className="input" placeholder={t('ملاحظات للمقدم', 'Notes for the provider')} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
-          <p className="rounded-xl bg-brand-50 p-3 text-xs text-brand-800">{t('تُخصم قيمة الخدمة من إيراد الإيجار أو رصيدك تلقائياً بعد إتمامها.', 'The cost is deducted from your rental income after completion.')}</p>
+          <textarea className="input" placeholder={t('ملاحظات لمقدم الخدمة', 'Notes for the provider')} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
+          <p className="rounded-xl bg-brand-50 p-3 text-xs text-brand-800">{t('تُخصم قيمة الخدمة من دخلك أو رصيدك تلقائيًا بعد اكتمالها.', 'The cost is deducted from your rental income after completion.')}</p>
           <button className="btn-primary w-full" disabled={!f.propertyId || !f.date || busy} onClick={async () => {
             setBusy(true)
             try {
               await api.post('/api/host/service-bookings', { serviceId: service.id, propertyId: f.propertyId, scheduledAt: new Date(`${f.date}T${f.time}`).toISOString(), notes: f.notes })
               toast(t('تم إرسال طلب الخدمة', 'Service requested')); onDone()
             } finally { setBusy(false) }
-          }}>{busy && <Spinner />}{t('تأكيد الحجز', 'Confirm booking')}</button>
+          }}>{busy && <Spinner />}{t('أكّد الحجز', 'Confirm booking')}</button>
         </div>
       )}
     </Modal>
@@ -72,7 +74,7 @@ export function HostServices() {
 
   return (
     <div>
-      <DashHeader title={t('طلب خدمات', 'Services')} subtitle={t('تنظيف، صيانة، مسابح، تصوير وأكثر لعقاراتك', 'Cleaning, maintenance, pools, photography and more')} />
+      <DashHeader title={t('اطلب خدمات', 'Services')} subtitle={t('تنظيف، صيانة، مسابح، تصوير وغيرها لأماكنك', 'Cleaning, maintenance, pools, photography and more')} />
       <Tabs value={tab} onChange={setTab} tabs={[['catalog', t('الخدمات', 'Services')], ['providers', t('مقدمو الخدمات', 'Providers')], ['current', t(`الحالية (${current.length})`, `Current (${current.length})`)], ['past', t('السابقة', 'Past')]]} />
 
       {tab === 'catalog' && (
@@ -105,8 +107,8 @@ export function HostServices() {
       {tab === 'providers' && (
         <>
           <div className="mt-5 flex gap-2">
-            <button className={`chip ${sort === 'rating' ? 'chip-on' : ''}`} onClick={() => setSort('rating')}>{t('الأعلى تقييماً', 'Top rated')}</button>
-            <button className={`chip ${sort === 'reviews' ? 'chip-on' : ''}`} onClick={() => setSort('reviews')}>{t('الأكثر مراجعات', 'Most reviewed')}</button>
+            <button className={`chip ${sort === 'rating' ? 'chip-on' : ''}`} onClick={() => setSort('rating')}>{t('الأعلى تقييمًا', 'Top rated')}</button>
+            <button className={`chip ${sort === 'reviews' ? 'chip-on' : ''}`} onClick={() => setSort('reviews')}>{t('الأكثر تقييمات', 'Most reviewed')}</button>
           </div>
           <div className="mt-5 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
             {[...(providers || [])].sort((a, b) => b[sort] - a[sort]).map((p) => (
@@ -133,14 +135,14 @@ export function HostServices() {
                 <div className="font-semibold">{s.service.title}</div>
                 <div className="text-sm text-ink/60">{s.provider.fullName} · {s.property.title}</div>
                 <div className="text-sm text-ink/60">{date(s.scheduledAt)} · {time(s.scheduledAt)}</div>
-                {s.providerNote && <div className="mt-1 text-xs text-ink/50">{t('ملاحظة المقدم:', 'Provider note:')} {s.providerNote}</div>}
+                {s.providerNote && <div className="mt-1 text-xs text-ink/50">{t('ملاحظة مقدم الخدمة:', 'Provider note:')} {s.providerNote}</div>}
               </div>
               <div className="text-end"><div className="font-semibold">{money(s.price)}</div><StatusBadge status={s.status} /></div>
               <div className="flex gap-2">
-                {s.status === 'Done' && <button className="btn-primary btn-sm" onClick={() => setRate(s)}><Star className="size-4" />{t('تأكيد وتقييم', 'Confirm & rate')}</button>}
+                {s.status === 'Done' && <button className="btn-primary btn-sm" onClick={() => setRate(s)}><Star className="size-4" />{t('أكّد وقيّم', 'Confirm & rate')}</button>}
                 {['Pending', 'Accepted'].includes(s.status) && <button className="btn-danger btn-sm" onClick={() => setCancel(s)}><XCircle className="size-4" />{t('إلغاء', 'Cancel')}</button>}
                 {s.status === 'Confirmed' && s.rating && <Stars value={s.rating} size="size-4" />}
-                {tab === 'past' && <button className="btn-ghost btn-sm" onClick={() => setBooking(services?.find((x) => x.id === s.service.id))}><CalendarClock className="size-4" />{t('إعادة حجز', 'Rebook')}</button>}
+                {tab === 'past' && <button className="btn-ghost btn-sm" onClick={() => setBooking(services?.find((x) => x.id === s.service.id))}><CalendarClock className="size-4" />{t('احجز مرة أخرى', 'Rebook')}</button>}
               </div>
             </div>
           ))}
@@ -162,16 +164,16 @@ export function HostServices() {
                 </div>
               ))}
             </div>
-            <h3 className="mt-6 font-semibold">{t('المراجعات', 'Reviews')}</h3>
+            <h3 className="mt-6 font-semibold">{t('التقييمات', 'Reviews')}</h3>
             <div className="mt-3 space-y-2">
-              {provider.reviews.length === 0 && <p className="text-sm text-ink/40">{t('لا توجد مراجعات', 'No reviews')}</p>}
+              {provider.reviews.length === 0 && <p className="text-sm text-ink/40">{t('لا توجد تقييمات', 'No reviews')}</p>}
               {provider.reviews.map((r, i) => <div key={i} className="rounded-2xl bg-sand p-3 text-sm"><div className="flex justify-between"><b>{r.host}</b><Stars value={r.rating} size="size-3.5" /></div><p className="mt-1 text-ink/70">{r.comment}</p></div>)}
             </div>
           </div>
         )}
       </Modal>
       <RateModal item={rate} onClose={() => setRate(null)} onDone={() => { setRate(null); reload() }} />
-      <Confirm open={!!cancel} onClose={() => setCancel(null)} danger title={t('إلغاء طلب الخدمة؟', 'Cancel this request?')} text={cancel?.service.title}
+      <Confirm open={!!cancel} onClose={() => setCancel(null)} danger title={t('هل تريد إلغاء طلب الخدمة؟', 'Cancel this request?')} text={cancel?.service.title}
         onConfirm={async () => { await api.post(`/api/host/service-bookings/${cancel.id}/cancel`); toast(t('تم الإلغاء', 'Cancelled')); reload() }} />
     </div>
   )
@@ -182,11 +184,11 @@ function RateModal({ item, onClose, onDone }) {
   const [rating, setRating] = useState(5)
   const [comment, setComment] = useState('')
   return (
-    <Modal open={!!item} onClose={onClose} title={t('تأكيد إتمام الخدمة', 'Confirm completion')}>
-      <p className="text-sm text-ink/60">{t('قيّم جودة الخدمة والالتزام بالموعد', 'Rate the quality and punctuality')}</p>
+    <Modal open={!!item} onClose={onClose} title={t('أكّد اكتمال الخدمة', 'Confirm completion')}>
+      <p className="text-sm text-ink/60">{t('قيّم الخدمة والالتزام بالموعد', 'Rate the quality and punctuality')}</p>
       <div className="my-4 flex justify-center"><Stars value={rating} onChange={setRating} size="size-9" /></div>
       <textarea className="input" placeholder={t('تعليقك (اختياري)', 'Comment (optional)')} value={comment} onChange={(e) => setComment(e.target.value)} />
-      <button className="btn-primary mt-4 w-full" onClick={async () => { await api.post(`/api/host/service-bookings/${item.id}/confirm`, { rating, comment }); onDone() }}>{t('تأكيد', 'Confirm')}</button>
+      <button className="btn-primary mt-4 w-full" onClick={async () => { await api.post(`/api/host/service-bookings/${item.id}/confirm`, { rating, comment }); onDone() }}>{t('أكّد', 'Confirm')}</button>
     </Modal>
   )
 }
@@ -208,14 +210,14 @@ export function HostReports() {
   const chart = useMemo(() => d?.monthly || [], [d])
 
   if (loading && !d) return <PageLoader />
-  if (!d) return <Empty icon="file-warning" title={t('تعذر تحميل التقرير', 'Could not load the report')} text={error?.message} />
+  if (!d) return <Empty icon="file-warning" title={t('تعذّر تحميل التقرير', 'Could not load the report')} text={error?.message} />
   return (
     <div className="print:p-0">
-      <DashHeader title={t('التقارير والتحليلات', 'Reports & analytics')} subtitle={d && `${date(d.from)} → ${date(d.to)}`}
+      <DashHeader title={t('تقاريرك', 'Reports & analytics')} subtitle={d && `${date(d.from)} → ${date(d.to)}`}
         action={
           <div className="flex gap-2 print:hidden">
             <button className="btn-ghost btn-sm" onClick={() => downloadCsv('diyar-report.csv', [
-              [t('العقار', 'Property'), t('الرمز', 'Code'), t('الحجوزات', 'Bookings'), t('الليالي', 'Nights'), t('الإشغال %', 'Occupancy %'), t('الإيراد', 'Revenue'), t('خصومات الخدمات', 'Service deductions')],
+              [t('المكان', 'Property'), t('الرقم', 'Code'), t('الحجوزات', 'Bookings'), t('الليالي', 'Nights'), t('الإشغال %', 'Occupancy %'), t('الدخل', 'Revenue'), t('المخصوم للخدمات', 'Service deductions')],
               ...d.byProperty.map((p) => [p.title, p.code, p.bookings, p.nights, p.occupancy, p.revenue, p.deductions]),
             ])}><Download className="size-4" />Excel</button>
             <button className="btn-ghost btn-sm" onClick={() => window.print()}><Printer className="size-4" />PDF</button>
@@ -224,18 +226,18 @@ export function HostReports() {
       <div className="card mb-6 grid gap-3 p-4 sm:grid-cols-3 print:hidden">
         <input type="date" className="input" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />
         <input type="date" className="input" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />
-        <select className="input" value={range.propertyId} onChange={(e) => setRange({ ...range, propertyId: e.target.value })}>
-          <option value="">{t('كل العقارات', 'All properties')}</option>{props?.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
-        </select>
+        <Select className="input" value={range.propertyId} onChange={(e) => setRange({ ...range, propertyId: e.target.value })}>
+          <option value="">{t('كل الأماكن', 'All properties')}</option>{props?.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+        </Select>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon="trending-up" label={t('إجمالي الإيرادات', 'Gross revenue')} value={money(d.revenue)} />
-        <StatCard icon="wrench" tone="coral" label={t('خصومات الخدمات', 'Service deductions')} value={money(d.serviceDeductions)} />
-        <StatCard icon="wallet" tone="mint" label={t('صافي الدخل', 'Net income')} value={money(d.net)} />
+        <StatCard icon="trending-up" label={t('كل دخلك', 'Gross revenue')} value={money(d.revenue)} />
+        <StatCard icon="wrench" tone="coral" label={t('المخصوم للخدمات', 'Service deductions')} value={money(d.serviceDeductions)} />
+        <StatCard icon="wallet" tone="mint" label={t('صافي دخلك', 'Net income')} value={money(d.net)} />
         <StatCard icon="calendar-check" tone="gold" label={t('عدد الحجوزات', 'Bookings')} value={num(d.bookings)} />
       </div>
       <div className="card mt-6 p-6">
-        <h2 className="mb-4 font-semibold">{t('الإيرادات والحجوزات الشهرية', 'Monthly revenue & bookings')}</h2>
+        <h2 className="mb-4 font-semibold">{t('دخلك وحجوزاتك كل شهر', 'Monthly revenue & bookings')}</h2>
         <ResponsiveContainer width="100%" height={300}>
           <BarChart data={chart}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#0000000d" />
@@ -246,8 +248,8 @@ export function HostReports() {
           </BarChart>
         </ResponsiveContainer>
       </div>
-      <h2 className="mb-3 mt-6 font-semibold">{t('الأداء لكل عقار', 'Per-property performance')}</h2>
-      <Table cols={[t('العقار', 'Property'), t('الحجوزات', 'Bookings'), t('الليالي', 'Nights'), t('نسبة الإشغال', 'Occupancy'), t('الإيراد', 'Revenue'), t('الخصومات', 'Deductions')]}
+      <h2 className="mb-3 mt-6 font-semibold">{t('الأداء لكل مكان', 'Per-property performance')}</h2>
+      <Table cols={[t('المكان', 'Property'), t('الحجوزات', 'Bookings'), t('الليالي', 'Nights'), t('نسبة الإشغال', 'Occupancy'), t('الدخل', 'Revenue'), t('الخصومات', 'Deductions')]}
         empty="—"
         rows={d.byProperty.map((p) => [
           <span className="font-medium">{p.title} <span className="text-xs text-ink/40">{p.code}</span></span>, p.bookings, p.nights,
@@ -256,7 +258,7 @@ export function HostReports() {
         ])} />
       {d.deductions.length > 0 && (
         <>
-          <h2 className="mb-3 mt-6 flex items-center gap-2 font-semibold"><FileText className="size-5" />{t('تفاصيل خصومات الخدمات', 'Service deduction details')}</h2>
+          <h2 className="mb-3 mt-6 flex items-center gap-2 font-semibold"><FileText className="size-5" />{t('تفاصيل المخصوم للخدمات', 'Service deduction details')}</h2>
           <Table cols={[t('الخدمة', 'Service'), t('التاريخ', 'Date'), t('المبلغ', 'Amount')]} empty="—" rows={d.deductions.map((x) => [x.title, date(x.scheduledAt), money(x.price)])} />
         </>
       )}
@@ -265,57 +267,25 @@ export function HostReports() {
 }
 
 export function HostInbox() {
-  const { data: convs, reload } = useFetch('/api/messages')
   const { data: reviews, reload: reloadReviews } = useFetch('/api/host/reviews')
-  const { t, date, time } = useLang()
+  const { t, date } = useLang()
   const toast = useToast()
   const [tab, setTab] = useState('messages')
-  const [sel, setSel] = useState(null)
-  const [text, setText] = useState('')
   const [filter, setFilter] = useState('all')
   const [reply, setReply] = useState({})
-  const conv = convs?.find((c) => c.user.id === sel)
 
   const filteredReviews = (reviews || []).filter((r) => filter === 'all' || (filter === 'pos' ? r.overall >= 8 : filter === 'neg' ? r.overall <= 5 : r.overall > 5 && r.overall < 8))
 
   return (
     <div>
-      <DashHeader title={t('التواصل مع الضيوف', 'Guest communication')} />
-      <Tabs value={tab} onChange={setTab} tabs={[['messages', t('الرسائل', 'Messages')], ['reviews', t('المراجعات', 'Reviews')]]} />
+      <DashHeader title={t('رسائل الضيوف', 'Guest communication')} />
+      <Tabs value={tab} onChange={setTab} tabs={[['messages', t('الرسائل', 'Messages')], ['reviews', t('التقييمات', 'Reviews')]]} />
       {tab === 'messages' ? (
-        <div className="card mt-5 grid min-h-[480px] overflow-hidden md:grid-cols-[300px_1fr]">
-          <div className="border-e border-black/5">
-            {!convs?.length && <p className="p-6 text-center text-sm text-ink/40">{t('لا توجد رسائل', 'No messages')}</p>}
-            {convs?.map((c) => (
-              <button key={c.user.id} onClick={() => { setSel(c.user.id); api.post(`/api/messages/${c.user.id}/read`) }}
-                className={`flex w-full items-center gap-3 border-b border-black/5 p-4 text-start ${sel === c.user.id ? 'bg-brand-50' : 'hover:bg-sand'}`}>
-                <Img src={c.user.avatarUrl} className="size-10 rounded-full" />
-                <div className="min-w-0 flex-1"><div className="flex justify-between"><b className="text-sm">{c.user.fullName}</b>{c.unread > 0 && <span className="rounded-full bg-coral px-1.5 text-xs text-white">{c.unread}</span>}</div><div className="truncate text-xs text-ink/50">{c.last}</div></div>
-              </button>
-            ))}
-          </div>
-          <div className="flex flex-col">
-            {conv ? (
-              <>
-                <div className="flex-1 space-y-2 overflow-y-auto p-5">
-                  {conv.messages.map((m) => (
-                    <div key={m.id} className={`flex ${m.mine ? 'justify-start' : 'justify-end'}`}>
-                      <div className={`max-w-[75%] rounded-2xl px-4 py-2 text-sm ${m.mine ? 'bg-brand-600 text-white' : 'bg-sand'}`}>{m.body}<div className="mt-1 text-[10px] opacity-60">{time(m.createdAt)}</div></div>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex gap-2 border-t border-black/5 p-3">
-                  <input className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder={t('اكتب ردك…', 'Type a reply…')} />
-                  <button className="btn-primary" disabled={!text.trim()} onClick={async () => { await api.post('/api/messages', { to: sel, body: text }); setText(''); reload() }}><Send className="size-4" /></button>
-                </div>
-              </>
-            ) : <div className="grid flex-1 place-items-center text-ink/40"><MessageSquare className="size-10" /></div>}
-          </div>
-        </div>
+        <div className="mt-5"><Chat height="h-[calc(100vh-260px)]" /></div>
       ) : (
         <div className="mt-5">
           <div className="mb-4 flex gap-2">
-            {[['all', t('الكل', 'All')], ['pos', t('إيجابية', 'Positive')], ['mid', t('محايدة', 'Neutral')], ['neg', t('سلبية', 'Negative')]].map(([k, l]) => <button key={k} className={`chip ${filter === k ? 'chip-on' : ''}`} onClick={() => setFilter(k)}>{l}</button>)}
+            {[['all', t('الكل', 'All')], ['pos', t('جيد', 'Positive')], ['mid', t('عادية', 'Neutral')], ['neg', t('سيئة', 'Negative')]].map(([k, l]) => <button key={k} className={`chip ${filter === k ? 'chip-on' : ''}`} onClick={() => setFilter(k)}>{l}</button>)}
           </div>
           <div className="grid gap-4 md:grid-cols-2">
             {filteredReviews.map((r) => (
@@ -325,8 +295,8 @@ export function HostInbox() {
                 <p className="mt-2 text-sm text-ink/75">{r.comment}</p>
                 {r.hostReply ? <div className="mt-3 rounded-2xl bg-sand p-3 text-sm"><b>{t('ردك:', 'Your reply:')}</b> {r.hostReply}</div> : (
                   <div className="mt-3 flex gap-2">
-                    <input className="input !py-2 text-sm" placeholder={t('اكتب رداً…', 'Write a reply…')} value={reply[r.id] || ''} onChange={(e) => setReply({ ...reply, [r.id]: e.target.value })} />
-                    <button className="btn-soft btn-sm" disabled={!reply[r.id]} onClick={async () => { await api.post(`/api/host/reviews/${r.id}/reply`, { reply: reply[r.id] }); toast(t('تم نشر الرد', 'Reply posted')); reloadReviews() }}>{t('رد', 'Reply')}</button>
+                    <input className="input !py-2 text-sm" placeholder={t('اكتب ردك…', 'Write a reply…')} value={reply[r.id] || ''} onChange={(e) => setReply({ ...reply, [r.id]: e.target.value })} />
+                    <button className="btn-soft btn-sm" disabled={!reply[r.id]} onClick={async () => { await api.post(`/api/host/reviews/${r.id}/reply`, { reply: reply[r.id] }); toast(t('انشر ردك', 'Reply posted')); reloadReviews() }}>{t('رد', 'Reply')}</button>
                   </div>
                 )}
               </div>

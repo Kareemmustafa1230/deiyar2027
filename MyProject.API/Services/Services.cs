@@ -70,20 +70,71 @@ public class PricingService(AppDb db)
         return s != null && decimal.TryParse(s.Value, out var v) ? v : fallback;
     }
 
+    /// <summary>One night's price and where it came from (base listing price, a season, a calendar price) plus any automatic discount.</summary>
+    public record Night(DateOnly Date, decimal Price, decimal BeforeDiscount, string Source, string? Season, decimal DiscountPercent, string? Discount);
+
+    public static DateTime SaudiNow(DateTime utc) => utc.AddHours(3);
+
+    /// <summary>
+    /// Price of every night in [from, to). Precedence: the night's own calendar price, then the newest season covering it,
+    /// then the host's standing price for that weekday, then the listing price after its discount. The automatic discounts live at <paramref name="nowUtc"/> (Saudi clock) are added together and applied on top.
+    /// </summary>
+    public async Task<List<Night>> NightsAsync(Property p, DateOnly from, DateOnly to, DateTime? nowUtc = null)
+    {
+        var custom = await db.PropertyDays.Where(d => d.PropertyId == p.Id && d.Date >= from && d.Date < to && d.Price != null).ToDictionaryAsync(d => d.Date, d => d.Price!.Value);
+        var seasons = await db.PropertySeasons.Where(s => s.PropertyId == p.Id && s.From < to && s.To >= from).OrderByDescending(s => s.CreatedAt).ToListAsync();
+        var rules = await db.DiscountRules.Where(r => r.PropertyId == p.Id && r.IsActive).ToListAsync();
+        var weekly = await db.WeekdayPrices.Where(w => w.PropertyId == p.Id).ToDictionaryAsync(w => w.Weekday, w => w.Price);
+        var now = SaudiNow(nowUtc ?? DateTime.UtcNow);
+        var list = new List<Night>();
+        for (var d = from; d < to; d = d.AddDays(1))
+        {
+            decimal price; string source; string? season = null;
+            if (custom.TryGetValue(d, out var c)) { price = c; source = "custom"; }
+            else if (seasons.FirstOrDefault(s => s.From <= d && s.To >= d && (s.Weekdays.Count == 0 || s.Weekdays.Contains((int)d.DayOfWeek))) is { } s) { price = s.Price; source = "season"; season = s.Name; }
+            else if (weekly.TryGetValue((int)d.DayOfWeek, out var wp)) { price = wp; source = "weekday"; }
+            else { price = p.EffectivePrice; source = "base"; }
+            var (pct, names) = AutoDiscount(rules, d, now);
+            list.Add(new Night(d, Math.Round(price * (100 - pct) / 100m, 2), price, source, season, pct, names));
+        }
+        return list;
+    }
+
+    /// <summary>Highest combined automatic discount a night can get, so stacked rules never make it free.</summary>
+    public const decimal MaxAutoDiscountPercent = 90;
+
+    /// <summary>
+    /// Automatic discounts stack through the Saudi day: each rule that has started today (and has not reached its EndTime) adds its
+    /// percent to the total for nights today .. today + DaysAhead. Nothing is stored, so the total is back to zero at midnight.
+    /// </summary>
+    public static (decimal Percent, string? Names) AutoDiscount(IEnumerable<PropertyDiscountRule> rules, DateOnly night, DateTime saudiNow)
+    {
+        var today = DateOnly.FromDateTime(saudiNow);
+        var clock = TimeOnly.FromDateTime(saudiNow);
+        var live = rules.Where(r => r.IsActive && night >= today && night.DayNumber - today.DayNumber <= r.DaysAhead
+                && (r.Weekdays.Count == 0 || r.Weekdays.Contains((int)today.DayOfWeek))
+                && TimeOnly.TryParse(r.StartTime, out var st) && clock >= st
+                && (r.EndTime == null || !TimeOnly.TryParse(r.EndTime, out var et) || clock < et))
+            .OrderBy(r => r.StartTime).ToList();
+        return live.Count == 0 ? (0, null) : (Math.Min(live.Sum(r => r.Percent), MaxAutoDiscountPercent), string.Join(" + ", live.Select(r => r.Name)));
+    }
+
     public async Task<Quote> QuoteAsync(Property p, DateOnly from, DateOnly to)
     {
         var nights = Math.Max(1, to.DayNumber - from.DayNumber);
         var feePct = await Setting("serviceFeePercent", 5);
         var vatPct = await Setting("vatPercent", 15);
-        var subtotal = p.EffectivePrice * nights;
+        var subtotal = (await NightsAsync(p, from, from.AddDays(nights))).Sum(n => n.Price);
+        var nightPrice = Math.Round(subtotal / nights, 2);
         var fee = Math.Round(subtotal * feePct / 100, 2);
         var vat = Math.Round((subtotal + fee) * vatPct / 100, 2);
         var deposit = p.Deposit ?? 0;
-        return new Quote(nights, p.EffectivePrice, subtotal, fee, vat, deposit, subtotal + fee + vat + deposit);
+        return new Quote(nights, nightPrice, subtotal, fee, vat, deposit, subtotal + fee + vat + deposit);
     }
 
-    public Task<bool> IsAvailable(Guid propertyId, DateOnly from, DateOnly to, Guid? ignoreBooking = null) =>
-        db.Bookings.AllAsync(b => b.PropertyId != propertyId || b.Id == ignoreBooking
+    public async Task<bool> IsAvailable(Guid propertyId, DateOnly from, DateOnly to, Guid? ignoreBooking = null) =>
+        !await db.PropertyDays.AnyAsync(d => d.PropertyId == propertyId && d.Blocked && d.Date >= from && d.Date < to)
+        && await db.Bookings.AllAsync(b => b.PropertyId != propertyId || b.Id == ignoreBooking
             || b.Status == BookingStatus.Cancelled || b.CheckOut <= from || b.CheckIn >= to);
 }
 

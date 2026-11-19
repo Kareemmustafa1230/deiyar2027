@@ -25,7 +25,7 @@ function Hero({ slides }) {
 
   const s = slides?.[i]
   return (
-    <section ref={ref} className="relative min-h-[92vh] overflow-hidden bg-ink">
+    <section ref={ref} className="relative min-h-[max(560px,72vh)] overflow-hidden bg-ink">
       <motion.div style={{ y }} className="absolute inset-0">
         <AnimatePresence mode="sync">
           {s && (
@@ -38,7 +38,7 @@ function Hero({ slides }) {
       <div className="absolute inset-0 bg-gradient-to-b from-ink/70 via-ink/30 to-ink/80" />
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(116,68,255,.35),transparent_60%)]" />
 
-      <div className="relative mx-auto flex min-h-[92vh] max-w-7xl flex-col justify-center px-4 pb-16 pt-28 md:px-6">
+      <div className="relative mx-auto flex min-h-[max(560px,72vh)] max-w-7xl flex-col justify-center px-4 pb-16 pt-28 md:px-6">
         <AnimatePresence mode="wait">
           {s && (
             <motion.div key={s.id} initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} transition={{ duration: 0.6 }} className="max-w-3xl text-white">
@@ -106,12 +106,12 @@ export default function Home() {
   const { t, n, num } = useLang()
 
   const trust = [
-    [BadgeCheck, t('حجز فوري مضمون 100%', '100% guaranteed instant booking'), t('تأكيد لحظي لحجزك دون انتظار موافقة', 'Instant confirmation, no waiting for approval')],
-    [CreditCard, t('دفع آمن وعلى دفعات', 'Secure, split payments'), t('بطاقات، تحويل بنكي، تمارا وتابي', 'Cards, bank transfer, Tamara & Tabby')],
-    [Headphones, t('دعم على مدار الساعة 24/7', '24/7 customer support'), t('فريقنا معك في كل خطوة', 'Our team is with you at every step')],
-    [Star, t('تقييمات حقيقية', 'Genuine reviews'), t('من ضيوف أقاموا فعلاً في العقار', 'Only from guests who actually stayed')],
-    [SearchIcon, t('بحث متطور بعدة طرق', 'Powerful search'), t('فلاتر دقيقة وبحث على الخريطة', 'Precise filters and map search')],
-    [Camera, t('جولة واقعية', 'Realistic tours'), t('صور وفيديوهات عالية الجودة', 'High-quality photos & videos')],
+    [BadgeCheck, t('حجزك مضمون 100%', '100% guaranteed instant booking'), t('يتأكد حجزك فورًا دون انتظار الموافقة', 'Instant confirmation, no waiting for approval')],
+    [CreditCard, t('دفع آمن مع إمكانية التقسيط', 'Secure, split payments'), t('بطاقة، Apple Pay، تمارا وتابي', 'Cards, Apple Pay, Tamara & Tabby')],
+    [Headphones, t('دعم على مدار الساعة', '24/7 customer support'), t('فريقنا يرافقك خطوة بخطوة', 'Our team is with you at every step')],
+    [Star, t('تقييمات حقيقية', 'Genuine reviews'), t('من ضيوف أقاموا في المكان فعلًا', 'Only from guests who actually stayed')],
+    [SearchIcon, t('بحث سهل وبأكثر من طريقة', 'Powerful search'), t('فلاتر دقيقة وبحث على الخريطة', 'Precise filters and map search')],
+    [Camera, t('كأنك في المكان', 'Realistic tours'), t('صور وفيديوهات واضحة تعرض كل التفاصيل', 'High-quality photos & videos')],
   ]
 
   return (
@@ -136,7 +136,7 @@ export default function Home() {
       </section>
 
       {/* Featured offers */}
-      <Section title={t('عروض مميزة', 'Special offers')} subtitle={t('خصومات حصرية لفترة محدودة', 'Exclusive, limited-time deals')} className="mt-20">
+      <Section title={t('عروض مميزة', 'Special offers')} subtitle={t('خصومات حصرية لفترة محدودة، لا تفوّتها', 'Exclusive, limited-time deals')} className="mt-20">
         <div className="grid gap-5 md:grid-cols-3">
           {data?.offers?.map((o, i) => (
             <motion.div key={o.id} initial={{ opacity: 0, y: 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ delay: i * 0.1 }}>
@@ -154,12 +154,12 @@ export default function Home() {
         </div>
       </Section>
 
-      <Section title={t('خصومات الآن', 'Deals right now')} link="/search?offers=true" className="mt-16">
+      <Section title={t('خصومات حالية', 'Deals right now')} link="/search?offers=true" className="mt-16">
         <Grid items={data?.featured} loading={loading} />
       </Section>
 
       {/* Cities */}
-      <Section title={t('استكشف حسب المدينة', 'Explore by city')} subtitle={t('وجهات يحبها ضيوفنا', 'Destinations our guests love')} className="mt-20">
+      <Section title={t('اختر مدينتك', 'Explore by city')} subtitle={t('أماكن يفضلها ضيوفنا', 'Destinations our guests love')} className="mt-20">
         <div className="grid auto-rows-[180px] grid-cols-2 gap-4 md:grid-cols-4">
           {data?.cities?.map((c, i) => (
             <motion.div key={c.id} initial={{ opacity: 0, scale: 0.95 }} whileInView={{ opacity: 1, scale: 1 }} viewport={{ once: true }} transition={{ delay: i * 0.05 }}
@@ -169,7 +169,7 @@ export default function Home() {
                 <div className="absolute inset-0 bg-gradient-to-t from-ink/75 to-transparent" />
                 <div className="absolute bottom-4 start-4 text-white">
                   <div className={`font-bold ${i === 0 ? 'text-3xl' : 'text-xl'}`}>{n(c)}</div>
-                  <div className="text-sm text-white/75">{t(`${num(c.count)} عقار`, `${num(c.count)} stays`)}</div>
+                  <div className="text-sm text-white/75">{t(`${num(c.count)} مكان`, `${num(c.count)} stays`)}</div>
                 </div>
               </Link>
             </motion.div>
@@ -177,11 +177,11 @@ export default function Home() {
         </div>
       </Section>
 
-      <Section title={t('مقترحة لك', 'Recommended for you')} subtitle={t('بناءً على اهتماماتك وتصفحك', 'Based on your interests and browsing')} link="/search" className="mt-20">
+      <Section title={t('نقترحها لك', 'Recommended for you')} subtitle={t('بناءً على اهتماماتك وما تصفحته', 'Based on your interests and browsing')} link="/search" className="mt-20">
         <Grid items={data?.recommended} loading={loading} />
       </Section>
 
-      <Section title={t('الأعلى تقييماً', 'Top rated')} link="/search?sort=rating" className="mt-16">
+      <Section title={t('الأعلى تقييمًا', 'Top rated')} link="/search?sort=rating" className="mt-16">
         <Grid items={data?.topRated} loading={loading} />
       </Section>
 
@@ -193,9 +193,9 @@ export default function Home() {
           <div className="relative grid gap-10 lg:grid-cols-3">
             <div>
               <span className="text-sm font-semibold text-gold">{t('لماذا ديار؟', 'Why Diyar?')}</span>
-              <h2 className="mt-2 text-3xl font-bold leading-snug md:text-4xl">{t('إقامتك المثالية، بثقة وراحة بال', 'Your perfect stay, with total peace of mind')}</h2>
+              <h2 className="mt-2 text-3xl font-bold leading-snug md:text-4xl">{t('إقامة تناسبك، بثقة وراحة بال', 'Your perfect stay, with total peace of mind')}</h2>
               <div className="mt-8 grid grid-cols-2 gap-4">
-                {[[data?.stats?.properties, t('عقار مسجل', 'Listings')], [data?.stats?.cities, t('مدينة', 'Cities')], [data?.stats?.bookings, t('حجز ناجح', 'Bookings')], [data?.stats?.guests, t('ضيف', 'Guests')]].map(([v, l], i) => (
+                {[[data?.stats?.properties, t('مكان مسجّل', 'Listings')], [data?.stats?.cities, t('مدينة', 'Cities')], [data?.stats?.bookings, t('حجز مكتمل', 'Bookings')], [data?.stats?.guests, t('ضيف', 'Guests')]].map(([v, l], i) => (
                   <div key={i} className="rounded-2xl bg-white/10 p-4 backdrop-blur">
                     <div className="text-3xl font-bold">{num(v)}+</div>
                     <div className="text-sm text-white/70">{l}</div>
@@ -222,9 +222,9 @@ export default function Home() {
         <div className="grid items-center gap-10 overflow-hidden rounded-[40px] bg-white p-8 shadow-soft md:grid-cols-2 md:p-14">
           <div>
             <span className="rounded-full bg-brand-50 px-3 py-1 text-sm font-semibold text-brand-700">{t('تطبيق ديار', 'Diyar app')}</span>
-            <h2 className="mt-4 text-3xl font-bold leading-snug md:text-4xl">{t('احجز إقامتك القادمة من جوالك في ثوانٍ', 'Book your next stay from your phone in seconds')}</h2>
+            <h2 className="mt-4 text-3xl font-bold leading-snug md:text-4xl">{t('احجز رحلتك القادمة من جوالك في ثوانٍ', 'Book your next stay from your phone in seconds')}</h2>
             <ul className="mt-6 space-y-3 text-ink/70">
-              {[t('إشعارات فورية بالعروض والحجوزات', 'Instant alerts for deals & bookings'), t('مفاتيح رقمية ودخول ذاتي', 'Digital keys & self check-in'), t('تواصل مباشر مع المضيف', 'Chat directly with your host')].map((x) => (
+              {[t('تصلك آخر العروض وتحديثات حجوزاتك أولًا بأول', 'Instant alerts for deals & bookings'), t('مفاتيح رقمية ودخول ذاتي', 'Digital keys & self check-in'), t('تواصل مباشر مع المضيف', 'Chat directly with your host')].map((x) => (
                 <li key={x} className="flex items-center gap-2"><ShieldCheck className="size-5 text-mint" />{x}</li>
               ))}
             </ul>
@@ -238,8 +238,8 @@ export default function Home() {
             <div className="relative w-64 animate-float rounded-[44px] border-[10px] border-ink bg-ink shadow-float">
               <div className="overflow-hidden rounded-[34px] bg-sand">
                 <div className="bg-gradient-to-br from-brand-500 to-brand-700 px-4 pb-6 pt-8 text-white">
-                  <div className="text-xs opacity-75">{t('مرحباً 👋', 'Hello 👋')}</div>
-                  <div className="font-semibold">{t('وين وجهتك القادمة؟', 'Where to next?')}</div>
+                  <div className="text-xs opacity-75">{t('أهلًا بك 👋', 'Hello 👋')}</div>
+                  <div className="font-semibold">{t('ما وجهتك القادمة؟', 'Where to next?')}</div>
                   <div className="mt-3 rounded-xl bg-white/20 px-3 py-2 text-xs">{t('ابحث عن شاليه، فيلا…', 'Search chalets, villas…')}</div>
                 </div>
                 <div className="space-y-3 p-3">

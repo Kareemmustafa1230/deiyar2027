@@ -12,12 +12,12 @@ public record PropertyCard(
     bool FreeCancellation, bool NoDeposit, bool IsFeatured, List<Name> Tags, PropertyStatus Status);
 
 public record UserDto(Guid Id, string FullName, string Phone, string? Email, UserRole Role, string? AvatarUrl,
-    string? Address, DateOnly? BirthDate, string? Bio, bool ProfileCompleted, bool IsActive, DateTime CreatedAt);
+    string? Address, DateOnly? BirthDate, string? Bio, bool ProfileCompleted, bool IsActive, DateTime CreatedAt, VerificationStatus VerificationStatus);
 
 public static class Map
 {
     public static UserDto ToDto(this User u) =>
-        new(u.Id, u.FullName, u.Phone, u.Email, u.Role, u.AvatarUrl, u.Address, u.BirthDate, u.Bio, u.ProfileCompleted, u.IsActive, u.CreatedAt);
+        new(u.Id, u.FullName, u.Phone, u.Email, u.Role, u.AvatarUrl, u.Address, u.BirthDate, u.Bio, u.ProfileCompleted, u.IsActive, u.CreatedAt, u.VerificationStatus);
 
     /// <summary>EF-translatable projection used by every property listing.</summary>
     public static readonly Expression<Func<Property, PropertyCard>> Card = p => new PropertyCard(

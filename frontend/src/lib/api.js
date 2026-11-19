@@ -8,6 +8,7 @@ export class ApiError extends Error {
     super(body?.error || `HTTP ${status}`)
     this.status = status
     this.code = body?.error
+    this.body = body
   }
 }
 
@@ -36,6 +37,13 @@ export const api = {
     const fd = new FormData()
     for (const f of files) fd.append('files', f)
     return request('POST', '/api/uploads', fd)
+  },
+  /** Private files (IDs, permits, evidence): returns { files: [{id, url, contentType, fileName}], errors } */
+  uploadPrivate: (files, purpose) => {
+    const fd = new FormData()
+    fd.append('purpose', purpose)
+    for (const f of files) fd.append('files', f)
+    return request('POST', '/api/files', fd)
   },
 }
 

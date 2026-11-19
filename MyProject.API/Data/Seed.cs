@@ -102,10 +102,10 @@ public static class Seed
         var admin = Mk("مدير المنصة", "0500000000", UserRole.Admin, "68");
         var hosts = new[]
         {
-            Mk("عبدالله الشمري", "0500000001", UserRole.Host, "12", "مضيف معتمد منذ 2021، أحرص على راحة ضيوفي وتجهيز كل التفاصيل."),
-            Mk("نورة القحطاني", "0500000011", UserRole.Host, "47", "أدير مجموعة شاليهات عائلية في جدة والطائف."),
-            Mk("فيصل العتيبي", "0500000012", UserRole.Host, "15", "مزارع واستراحات بطابع ريفي أصيل."),
-            Mk("سارة الدوسري", "0500000013", UserRole.Host, "45", "شقق فندقية عصرية بمواقع مميزة."),
+            Mk("عبدالله الشمري", "0500000001", UserRole.Host, "12", "مضيف معتمد من 2021، يهمني راحة ضيوفي وأجهّز لهم كل التفاصيل."),
+            Mk("نورة القحطاني", "0500000011", UserRole.Host, "47", "عندي شاليهات عائلية في جدة والطائف."),
+            Mk("فيصل العتيبي", "0500000012", UserRole.Host, "15", "مزارع واستراحات بجو ريفي أصيل."),
+            Mk("سارة الدوسري", "0500000013", UserRole.Host, "45", "شقق فندقية عصرية بمواقع حلوة."),
         };
         var guests = new[]
         {
@@ -115,9 +115,9 @@ public static class Seed
         };
         var providers = new[]
         {
-            Mk("شركة لمعة للتنظيف", "0500000003", UserRole.Provider, "60", "فريق تنظيف محترف للشاليهات والفلل بمعدات حديثة."),
+            Mk("شركة لمعة للتنظيف", "0500000003", UserRole.Provider, "60", "فريق تنظيف محترف للشاليهات والفلل ومعداتنا حديثة."),
             Mk("أبو ياسر للصيانة", "0500000031", UserRole.Provider, "57", "سباكة، كهرباء، تكييف — خبرة 12 سنة."),
-            Mk("أزرق لخدمات المسابح", "0500000032", UserRole.Provider, "14", "تنظيف ومعالجة المسابح وفحص المضخات."),
+            Mk("أزرق لخدمات المسابح", "0500000032", UserRole.Provider, "14", "ننظف المسابح ونعالج مويتها ونفحص المضخات."),
         };
         db.Users.Add(admin);
         db.Users.AddRange(hosts); db.Users.AddRange(guests); db.Users.AddRange(providers);
@@ -137,10 +137,10 @@ public static class Seed
         };
         string[] descriptions =
         [
-            "وحدة مصممة بعناية لتمنحك تجربة إقامة لا تُنسى، بإطلالة ساحرة ومساحات واسعة تناسب العائلة والأصدقاء. تحتوي على مجلس خارجي، جلسات شواء، وتجهيزات متكاملة للمطبخ.",
-            "استمتع بالخصوصية التامة في مكان هادئ بعيد عن صخب المدينة، مع مسبح خاص وإضاءة ليلية ساحرة ومساحات خضراء. مناسبة للمناسبات والتجمعات العائلية.",
-            "تصميم عصري بلمسات فاخرة، أثاث جديد بالكامل، وموقع قريب من أهم المعالم والخدمات. دخول ذاتي ذكي وخدمة عملاء على مدار الساعة.",
-            "تجربة ريفية أصيلة وسط الطبيعة، بيوت شعر وجلسات أرضية، ألعاب للأطفال ومساحات مفتوحة للاستمتاع بأجواء الطقس الجميل.",
+            "مكان مجهّز بعناية عشان تكون إقامتك ما تنتسى، إطلالة تجنن ومساحات واسعة تكفي العيلة والربع. فيه مجلس خارجي، جلسات شوي، ومطبخ مجهّز بكل شي.",
+            "خصوصية تامة في مكان هادي بعيد عن زحمة المدينة، فيه مسبح خاص وإضاءة ليلية حلوة ومساحات خضراء. يناسب المناسبات والجمعات العائلية.",
+            "تصميم عصري ولمسات فخمة، أثاثه جديد كله، وموقعه قريب من أهم الأماكن والخدمات. تدخل بنفسك بدون مفتاح، وخدمة العملاء معك 24 ساعة.",
+            "جو ريفي أصيل وسط الطبيعة، بيوت شعر وجلسات أرضية، ألعاب للبزارين ومساحات مفتوحة تستانس فيها بالجو الحلو.",
         ];
         var amenities = lookups.Where(l => l.Kind == LookupKind.Amenity).ToList();
         var props = new List<Property>();
@@ -172,7 +172,7 @@ public static class Seed
                     DiscountPercent = rnd.Next(4) == 0 ? new[] { 10, 15, 20, 25 }[rnd.Next(4)] : 0,
                     Deposit = rnd.Next(3) == 0 ? null : rnd.Next(2, 10) * 100,
                     FreeCancellation = rnd.Next(2) == 0,
-                    CancellationPolicy = "إلغاء مجاني حتى 48 ساعة قبل موعد الوصول، بعد ذلك يُسترد مبلغ التأمين فقط.",
+                    CancellationPolicy = "يمكنك الإلغاء مجانًا حتى 48 ساعة قبل الدخول، وبعدها يُسترد التأمين فقط.",
                     CheckInTime = new[] { "15:00", "16:00", "14:00" }[rnd.Next(3)], CheckOutTime = new[] { "11:00", "12:00" }[rnd.Next(2)],
                     Status = PropertyStatus.Approved, IsFeatured = rnd.Next(5) == 0, LocationGuaranteed = rnd.Next(3) > 0,
                     Views = rnd.Next(50, 4000), CreatedAt = DateTime.UtcNow.AddDays(-rnd.Next(5, 400)),
@@ -196,10 +196,10 @@ public static class Seed
         // ---------- Bookings & reviews (history drives ratings, reports and recommendations) ----------
         string[] comments =
         [
-            "المكان رائع ونظيف جداً والمضيف متعاون، أنصح به بشدة 👌", "تجربة ممتازة، المسبح نظيف والجلسات جميلة",
-            "الموقع ممتاز والخصوصية عالية، سنكرر الزيارة إن شاء الله", "كل شيء مطابق للصور، والاستقبال كان سريع",
-            "مناسب للعائلات، الأطفال استمتعوا كثيراً بالألعاب", "إطلالة خيالية وهدوء تام، أفضل إقامة لنا هذا العام",
-            "جيد بشكل عام لكن يحتاج تحسين بسيط في المطبخ", "نظافة ١٠/١٠ وتعامل راقي من المضيف",
+            "المكان روعة ونظيف مرة والمضيف متعاون، أنصحكم فيه 👌", "تجربة ممتازة، المسبح نظيف والجلسات حلوة",
+            "الموقع ممتاز والخصوصية عالية، بنرجع له إن شاء الله", "كل شي نفس الصور، والاستقبال كان سريع",
+            "يناسب العوايل، البزارين استانسوا مرة بالألعاب", "إطلالة خيالية وهدوء تام، أحسن طلعة لنا هالسنة",
+            "زين بشكل عام بس المطبخ يبي له شوية تحسين", "نظافة ١٠/١٠ وتعامل راقي من المضيف",
         ];
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var bookings = new List<Booking>();
@@ -236,7 +236,7 @@ public static class Seed
                         BookingId = b.Id, PropertyId = p.Id, GuestId = guest.Id, Overall = o, Accuracy = Math.Min(10, o + rnd.Next(-1, 2)),
                         Cleanliness = Math.Min(10, o + rnd.Next(-1, 2)), Facilities = Math.Min(10, o + rnd.Next(-2, 1)), HostScore = Math.Min(10, o + rnd.Next(0, 2)),
                         Comment = comments[rnd.Next(comments.Length)], CreatedAt = end.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc),
-                        HostReply = rnd.Next(3) == 0 ? "شكراً لك، سعدنا باستضافتك ونتطلع لزيارتك القادمة 🌷" : null,
+                        HostReply = rnd.Next(3) == 0 ? "تسلم، نورتنا وننتظرك مرة ثانية 🌷" : null,
                     });
                 }
             }
@@ -255,11 +255,11 @@ public static class Seed
         var services = new List<Service>
         {
             new() { ProviderId = providers[0].Id, CategoryId = cats[0].Id, Title = "تنظيف شامل للشاليه", Description = "تنظيف عميق لكامل الوحدة يشمل الغرف والمطبخ ودورات المياه والجلسات الخارجية مع تعقيم.", Price = 450, DurationMinutes = 240, ImageUrl = Img("1581578731548-c64695cc6952") },
-            new() { ProviderId = providers[0].Id, CategoryId = cats[0].Id, Title = "تنظيف ما بعد المغادرة", Description = "تجهيز سريع للوحدة بين حجزين: تغيير المفارش، تنظيف، وتعطير.", Price = 220, DurationMinutes = 120, ImageUrl = Img("1527515637462-cff94eecc1ac") },
-            new() { ProviderId = providers[1].Id, CategoryId = cats[1].Id, Title = "صيانة تكييف", Description = "فحص وتنظيف وحدات التكييف وتعبئة الفريون عند الحاجة.", Price = 180, DurationMinutes = 90, ImageUrl = Img("1621905251918-48416bd8575a") },
-            new() { ProviderId = providers[1].Id, CategoryId = cats[1].Id, Title = "سباكة وكهرباء", Description = "إصلاح التسريبات، تمديدات كهربائية، تبديل الإنارة والمفاتيح.", Price = 150, DurationMinutes = 60, ImageUrl = Img("1581244277943-fe4a9c777189") },
+            new() { ProviderId = providers[0].Id, CategoryId = cats[0].Id, Title = "تنظيف ما بعد المغادرة", Description = "نجهّز الوحدة بسرعة بين حجزين: نغيّر المفارش، ننظف، ونعطّر.", Price = 220, DurationMinutes = 120, ImageUrl = Img("1527515637462-cff94eecc1ac") },
+            new() { ProviderId = providers[1].Id, CategoryId = cats[1].Id, Title = "صيانة تكييف", Description = "نفحص المكيفات وننظفها ونعبي فريون لو احتاجت.", Price = 180, DurationMinutes = 90, ImageUrl = Img("1621905251918-48416bd8575a") },
+            new() { ProviderId = providers[1].Id, CategoryId = cats[1].Id, Title = "سباكة وكهرباء", Description = "نصلّح التسريبات، نمدد كهرباء، ونبدّل الإضاءة والأفياش.", Price = 150, DurationMinutes = 60, ImageUrl = Img("1581244277943-fe4a9c777189") },
             new() { ProviderId = providers[2].Id, CategoryId = cats[2].Id, Title = "تنظيف ومعالجة مسبح", Description = "شفط، تنظيف الجدران، ضبط الكلور والـ pH، وفحص الفلاتر.", Price = 300, DurationMinutes = 120, ImageUrl = Img("1575429198097-0414ec08e8cd") },
-            new() { ProviderId = providers[2].Id, CategoryId = cats[4].Id, Title = "تصوير احترافي للعقار", Description = "جلسة تصوير احترافية مع تعديل الصور لرفع جاذبية إعلانك.", Price = 600, DurationMinutes = 180, ImageUrl = Img("1452587925148-ce544e77e70d") },
+            new() { ProviderId = providers[2].Id, CategoryId = cats[4].Id, Title = "تصوير احترافي للعقار", Description = "تصوير احترافي مع تعديل الصور ليجذب إعلانك الانتباه.", Price = 600, DurationMinutes = 180, ImageUrl = Img("1452587925148-ce544e77e70d") },
         };
         db.Services.AddRange(services);
         await db.SaveChangesAsync();
@@ -275,18 +275,18 @@ public static class Seed
             {
                 ServiceId = s.Id, HostId = hosts[0].Id, PropertyId = hostProps[i % hostProps.Count].Id, ScheduledAt = new DateTime(when.Year, when.Month, when.Day, rnd.Next(9, 18), 0, 0, DateTimeKind.Utc),
                 Price = s.Price, Status = st, Rating = st == ServiceBookingStatus.Confirmed ? rnd.Next(4, 6) : null,
-                Comment = st == ServiceBookingStatus.Confirmed ? "خدمة ممتازة والتزام بالموعد" : null, Notes = "يرجى التواصل قبل الوصول بنصف ساعة",
+                Comment = st == ServiceBookingStatus.Confirmed ? "خدمة ممتازة وجو على الموعد بالضبط" : null, Notes = "كلمني قبل توصل بنص ساعة",
             });
         }
         foreach (var s in services) { s.Rating = Math.Round(4.3 + rnd.NextDouble() * 0.7, 1); s.ReviewsCount = rnd.Next(8, 120); }
 
         // ---------- Home content ----------
         db.Offers.AddRange(
-            new Offer { Kind = "hero", Title = "عطلتك القادمة تبدأ من هنا", Subtitle = "شاليهات، فلل، ومزارع مختارة بعناية في أجمل مدن المملكة", ImageUrl = Img("1613490493576-7fde63acd811"), Badge = "شاليه اللؤلؤة · جدة", Link = "/search?cityId=2", Order = 1 },
-            new Offer { Kind = "hero", Title = "أجواء الجنوب بانتظارك", Subtitle = "استمتع بالضباب والطبيعة في أبها والسودة", ImageUrl = Img("1499793983690-e29da59ef1c2"), Badge = "السودة · أبها", Link = "/search?cityId=7", Order = 2 },
-            new Offer { Kind = "hero", Title = "فخامة تستحقها", Subtitle = "فلل خاصة بمسابح وإطلالات لا تُنسى", ImageUrl = Img("1512917774080-9991f1c4c750"), Badge = "فيلا النخبة · الرياض", Link = "/search?typeIds=3", Order = 3 },
-            new Offer { Kind = "offer", Title = "خصم حتى 25%", Subtitle = "على الشاليهات المختارة لفترة محدودة", ImageUrl = Img("1571896349842-33c89424de2d"), Badge = "عرض محدود", Link = "/search?offers=true", Order = 1 },
-            new Offer { Kind = "offer", Title = "أقم أسبوعاً وادفع 6 ليالٍ", Subtitle = "عروض الإقامة الطويلة على الشقق المفروشة", ImageUrl = Img("1522708323590-d24dbb6b0267"), Badge = "إقامة طويلة", Link = "/search?typeIds=4", Order = 2 },
+            new Offer { Kind = "hero", Title = "طلعتك الجاية تبدأ من هنا", Subtitle = "شاليهات وفلل ومزارع منقّاة لك في أحلى مدن المملكة", ImageUrl = Img("1613490493576-7fde63acd811"), Badge = "شاليه اللؤلؤة · جدة", Link = "/search?cityId=2", Order = 1 },
+            new Offer { Kind = "hero", Title = "أجواء الجنوب تنتظرك", Subtitle = "استانس بالضباب والطبيعة في أبها والسودة", ImageUrl = Img("1499793983690-e29da59ef1c2"), Badge = "السودة · أبها", Link = "/search?cityId=7", Order = 2 },
+            new Offer { Kind = "hero", Title = "فخامة تستاهلها", Subtitle = "فلل خاصة بمسابح وإطلالات ما تنتسى", ImageUrl = Img("1512917774080-9991f1c4c750"), Badge = "فيلا النخبة · الرياض", Link = "/search?typeIds=3", Order = 3 },
+            new Offer { Kind = "offer", Title = "خصم حتى 25%", Subtitle = "على شاليهات مختارة، لفترة محدودة", ImageUrl = Img("1571896349842-33c89424de2d"), Badge = "عرض محدود", Link = "/search?offers=true", Order = 1 },
+            new Offer { Kind = "offer", Title = "اسكن أسبوع وادفع 6 ليالي", Subtitle = "عروض الإقامة الطويلة على الشقق المفروشة", ImageUrl = Img("1522708323590-d24dbb6b0267"), Badge = "إقامة طويلة", Link = "/search?typeIds=4", Order = 2 },
             new Offer { Kind = "offer", Title = "توصيل مجاني من المطار", Subtitle = "مع حجوزات المنتجعات في العلا وأبها", ImageUrl = Img("1520250497591-112f2f40a3f4"), Badge = "خدمة مجانية", Link = "/search?typeIds=6", Order = 3 });
 
         db.Settings.AddRange(
@@ -298,8 +298,54 @@ public static class Seed
             new Setting { Key = "site.phone", Value = "+966 55 660 0279" }, new Setting { Key = "site.email", Value = "Info@deiyar.com" },
             new Setting { Key = "site.estimateNote", Value = "تعمل هذه الأداة باستخدام خوارزميات تقدير تعتمد على بيانات السوق، مثل الطلب على أنواع معينة من العقارات في مواقع محددة، وأسعار الإيجار الحالية، والعوامل الموسمية. يتم إصدار النتائج بناءً على بيانات منصة دياري." });
 
-        db.Tickets.Add(new SupportTicket { UserId = guests[0].Id, Subject = "استفسار عن استرداد مبلغ التأمين", Message = "متى يتم إرجاع مبلغ التأمين بعد المغادرة؟" });
-        db.Notifications.Add(new Notification { UserId = guests[0].Id, Title = "مرحباً بك في دياري 👋", Body = "اكتشف أجمل الشاليهات والفلل في المملكة", Type = "promo" });
+        db.Tickets.Add(new SupportTicket { UserId = guests[0].Id, Subject = "سؤال عن رجعة التأمين", Message = "متى يرجع لي التأمين بعد ما أطلع؟" });
+        db.Notifications.Add(new Notification { UserId = guests[0].Id, Title = "يا هلا فيك في ديار 👋", Body = "استكشف أحلى الشاليهات والفلل في المملكة", Type = "promo" });
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Demo guest/host conversations about units the demo guests actually booked. Runs only where demo data is enabled,
+    /// and only while the inbox is (nearly) empty, so it never adds to a real conversation history.
+    /// </summary>
+    public static async Task DemoMessages(AppDb db)
+    {
+        if (await db.Messages.CountAsync() > 3) return;
+        var demoPhones = new[] { "0500000002", "0500000021", "0500000022", "0500000023", "0500000024", "0500000025" };
+        var pairs = await db.Bookings.Where(b => demoPhones.Contains(b.Guest!.Phone) && b.Status != BookingStatus.Cancelled)
+            .OrderByDescending(b => b.CheckIn).Select(b => new { b.GuestId, b.PropertyId, HostId = b.Property!.HostId })
+            .ToListAsync();
+        var picked = pairs.GroupBy(x => new { x.GuestId, x.HostId }).Select(g => g.First()).Take(8).ToList();
+        if (picked.Count == 0) return;
+
+        string[][] scripts =
+        [
+            ["السلام عليكم، ينفع ندخل قبل الساعة 4 العصر؟ بنوصل من الطائف بدري", "وعليكم السلام، حياكم الله. الوحدة تكون جاهزة الساعة 2 إذا ما كان فيه حجز قبلكم، أأكد لك صباح يوم الوصول", "ممتاز، شكراً لك", "العفو، نورتونا مقدماً 🌹"],
+            ["مرحبا، المسبح مدفأ؟ معنا أطفال", "هلا والله، إيه المسبح مدفّى وعليه سياج حماية للبزارين", "حلو، وفيه مواقف لسيارتين؟", "فيه موقف داخلي يكفي ثلاث سيارات"],
+            ["السلام عليكم، نحتاج سرير إضافي لطفل", "وعليكم السلام، فيه سرير أطفال ببلاش، بجهزه لكم", "جزاك الله خير"],
+            ["الشواية موجودة؟ ونجيب فحم معنا؟", "الشواية موجودة والفحم عندنا، بس علّمني قبلها بيوم", "تمام، بنبلغك إن شاء الله"],
+            ["مساء الخير، الواي فاي ما يشتغل عندنا", "مساء النور، المعذرة. طفّ الراوتر اللي جنب التلفزيون دقيقة وبعدين شغّله", "اشتغل الحين، شكراً على سرعة الرد"],
+            ["ينفع نسوي حفلة صغيرة لعيد ميلاد؟ تقريباً 15 شخص", "هلا، العدد المسموح 12 شخص على حسب سعة المكان. نقدر نرتب لكم الجلسة الخارجية للحفلة", "تمام نلتزم بالعدد، شكراً"],
+            ["وصلنا والمكان أجمل من الصور ما شاء الله", "الحمدلله، نتمنى لكم إقامة حلوة، وأي شي تحتاجونه أنا موجود"],
+            ["فيه تنظيف يومي وقت الإقامة؟", "التنظيف عند الطلب، تقدر تطلبه من صفحة الحجز ويصلك فريق التنظيف في نفس اليوم"],
+        ];
+        var start = DateTime.UtcNow.AddDays(-6);
+        for (var i = 0; i < picked.Count; i++)
+        {
+            var x = picked[i];
+            var at = start.AddHours(i * 13);
+            var script = scripts[i % scripts.Length];
+            for (var k = 0; k < script.Length; k++)
+            {
+                var fromGuest = k % 2 == 0;
+                at = at.AddMinutes(7 + k * 11);
+                db.Messages.Add(new Message
+                {
+                    SenderId = fromGuest ? x.GuestId : x.HostId, ReceiverId = fromGuest ? x.HostId : x.GuestId, PropertyId = x.PropertyId, Body = script[k], CreatedAt = at,
+                    // The latest guest message in every other conversation is left unread for the host.
+                    IsRead = !(k == script.Length - 1 && fromGuest && i % 2 == 0) && !(k == script.Length - 1 && i % 3 == 0),
+                });
+            }
+        }
         await db.SaveChangesAsync();
     }
 }

@@ -1,161 +1,13 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts'
-import { Ban, Check, CheckCircle2, ExternalLink, Megaphone, Pencil, Plus, Search, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react'
+import { Megaphone, Pencil, Plus, Trash2 } from 'lucide-react'
 import { DashHeader, Table } from '../../components/DashLayout'
-import { RevenueChart } from '../host/HostPages'
-import { Confirm, Icon, Img, Modal, PageLoader, StatCard, StatusBadge, Tabs, Spinner } from '../../components/ui'
-import { api, qs } from '../../lib/api'
+import { Icon, Img, Modal, PageLoader, StatusBadge, Tabs, Spinner } from '../../components/ui'
+import { api } from '../../lib/api'
 import { useFetch, useMeta, useToast } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
+import Select from '../../components/Select'
 
-const PIE = ['#4190b5', '#ffb547', '#19c39c', '#ff6b57', '#27526a', '#86bad6', '#0f1f2a', '#b5d6e7', '#2d6580']
 const roleText = { Guest: ['باحث عن عقار', 'Guest'], Host: ['مضيف', 'Host'], Provider: ['مقدم خدمة', 'Provider'], Admin: ['مدير', 'Admin'] }
-
-export function AdminHome() {
-  const { data: d, loading } = useFetch('/api/admin/stats')
-  const { t, money, num, date } = useLang()
-  if (loading || !d) return <PageLoader />
-  const count = (arr, k, v) => arr.find((x) => x[k] === v)?.count || 0
-  return (
-    <div>
-      <DashHeader title={t('لوحة تحكم الإدارة', 'Admin dashboard')} subtitle={t('نظرة شاملة على أداء المنصة', 'Platform overview')} />
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon="trending-up" label={t('إجمالي قيمة الحجوزات', 'GMV')} value={money(d.gmv)} hint={t(`عمولات: ${money(d.fees)}`, `Fees: ${money(d.fees)}`)} />
-        <StatCard icon="calendar-check" tone="mint" label={t('الحجوزات', 'Bookings')} value={num(d.bookings)} />
-        <StatCard icon="building-2" tone="gold" label={t('عقارات بانتظار المراجعة', 'Pending listings')} value={num(count(d.properties, 'status', 'Pending'))} hint={t(`${count(d.properties, 'status', 'Approved')} منشور`, `${count(d.properties, 'status', 'Approved')} live`)} />
-        <StatCard icon="life-buoy" tone="coral" label={t('تذاكر مفتوحة', 'Open tickets')} value={num(d.openTickets)} hint={t(`${d.pendingServices} طلب خدمة معلق`, `${d.pendingServices} pending service jobs`)} />
-      </div>
-      <div className="mt-6 grid gap-6 xl:grid-cols-3">
-        <div className="card p-6 xl:col-span-2">
-          <h2 className="mb-4 font-semibold">{t('قيمة الحجوزات الشهرية', 'Monthly GMV')}</h2>
-          <RevenueChart data={d.monthly} dataKey="gmv" />
-        </div>
-        <div className="card p-6">
-          <h2 className="mb-2 font-semibold">{t('الحجوزات حسب المدينة', 'Bookings by city')}</h2>
-          <ResponsiveContainer width="100%" height={200}>
-            <PieChart><Pie data={d.byCity} dataKey="count" nameKey="name" innerRadius={55} outerRadius={85} paddingAngle={3}>{d.byCity.map((_, i) => <Cell key={i} fill={PIE[i % PIE.length]} />)}</Pie><Tooltip /></PieChart>
-          </ResponsiveContainer>
-          <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs">
-            {d.byCity.map((c, i) => <span key={c.name} className="flex items-center gap-1.5"><span className="size-2.5 rounded-full" style={{ background: PIE[i % PIE.length] }} />{t(c.name, c.nameEn)} · {num(c.count)}</span>)}
-          </div>
-        </div>
-      </div>
-      <div className="mt-6 grid gap-4 sm:grid-cols-4">
-        {['Guest', 'Host', 'Provider', 'Admin'].map((r) => (
-          <Link key={r} to={`/admin/users?role=${r}`} className="card p-4 transition hover:shadow-float"><div className="text-sm text-ink/50">{t(...roleText[r])}</div><div className="text-2xl font-bold">{num(count(d.users, 'role', r))}</div></Link>
-        ))}
-      </div>
-      <h2 className="mb-3 mt-6 font-semibold">{t('أحدث الحجوزات', 'Latest bookings')}</h2>
-      <Table cols={[t('الرمز', 'Code'), t('الضيف', 'Guest'), t('العقار', 'Property'), t('الوصول', 'Check-in'), t('الإجمالي', 'Total'), t('الحالة', 'Status')]} empty="—"
-        rows={d.latest.map((b) => [b.code, b.guest?.fullName, b.property.title, date(b.checkIn), money(b.total), <StatusBadge status={b.status} />])} />
-    </div>
-  )
-}
-
-export function AdminUsers() {
-  const params = new URLSearchParams(window.location.search)
-  const [role, setRole] = useState(params.get('role') || 'Guest')
-  const [q, setQ] = useState('')
-  const { data, reload } = useFetch('/api/admin/users' + qs({ role, q }), [role, q])
-  const { t, date } = useLang()
-  const toast = useToast()
-  const [create, setCreate] = useState(null)
-  return (
-    <div>
-      <DashHeader title={t('حسابات المستخدمين', 'User accounts')} action={<button className="btn-primary" onClick={() => setCreate({ fullName: '', phone: '', email: '', role })}><Plus className="size-4" />{t('حساب جديد', 'New account')}</button>} />
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Tabs value={role} onChange={setRole} tabs={['Guest', 'Host', 'Provider', 'Admin'].map((r) => [r, t(...roleText[r])])} />
-        <div className="relative ms-auto w-full sm:w-72"><Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-ink/40" /><input className="input ps-10" placeholder={t('الاسم، الجوال، البريد', 'Name, phone, email')} value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      </div>
-      <Table cols={[t('المستخدم', 'User'), t('الجوال', 'Phone'), t('البريد', 'Email'), t('النشاط', 'Activity'), t('تاريخ التسجيل', 'Joined'), t('الحالة', 'Status'), '']} empty={t('لا يوجد مستخدمون', 'No users')}
-        rows={(data || []).map((u) => [
-          <span className="flex items-center gap-2"><Img src={u.avatarUrl} className="size-8 rounded-full" /><b>{u.fullName}</b></span>,
-          <span dir="ltr">{u.phone}</span>, u.email || '—',
-          role === 'Guest' ? t(`${u.bookings} حجز`, `${u.bookings} bookings`) : role === 'Host' ? t(`${u.properties} عقار`, `${u.properties} listings`) : role === 'Provider' ? t(`${u.services} خدمة`, `${u.services} services`) : '—',
-          date(u.createdAt),
-          u.isActive ? <span className="text-mint">{t('نشط', 'Active')}</span> : <span className="text-coral">{t('موقوف', 'Disabled')}</span>,
-          <div className="flex gap-1">
-            <button className={u.isActive ? 'btn-danger btn-sm' : 'btn-soft btn-sm'} onClick={async () => { await api.post(`/api/admin/users/${u.id}/toggle`); toast(t('تم التحديث', 'Updated')); reload() }}>
-              {u.isActive ? <><Ban className="size-4" />{t('إيقاف', 'Disable')}</> : <><Check className="size-4" />{t('تفعيل', 'Enable')}</>}
-            </button>
-            <select className="rounded-xl border border-black/10 bg-white px-2 text-xs" value={u.role} onChange={async (e) => { await api.post(`/api/admin/users/${u.id}/role/${e.target.value}`); reload() }}>
-              {Object.keys(roleText).map((r) => <option key={r} value={r}>{t(...roleText[r])}</option>)}
-            </select>
-          </div>,
-        ])} />
-      <Modal open={!!create} onClose={() => setCreate(null)} title={t('إنشاء حساب', 'Create account')}>
-        {create && (
-          <div className="space-y-3">
-            <input className="input" placeholder={t('الاسم الكامل', 'Full name')} value={create.fullName} onChange={(e) => setCreate({ ...create, fullName: e.target.value })} />
-            <input className="input" dir="ltr" placeholder="05XXXXXXXX" value={create.phone} onChange={(e) => setCreate({ ...create, phone: e.target.value })} />
-            <input className="input" dir="ltr" placeholder="email@example.com" value={create.email} onChange={(e) => setCreate({ ...create, email: e.target.value })} />
-            <select className="input" value={create.role} onChange={(e) => setCreate({ ...create, role: e.target.value })}>{Object.keys(roleText).map((r) => <option key={r} value={r}>{t(...roleText[r])}</option>)}</select>
-            <button className="btn-primary w-full" onClick={async () => {
-              try { await api.post('/api/admin/users', create); toast(t('تم إنشاء الحساب', 'Account created')); setCreate(null); reload() }
-              catch { toast(t('الرقم مسجل مسبقاً', 'Phone already registered'), 'error') }
-            }}>{t('إنشاء', 'Create')}</button>
-          </div>
-        )}
-      </Modal>
-    </div>
-  )
-}
-
-export function AdminProperties() {
-  const [status, setStatus] = useState('Pending')
-  const [q, setQ] = useState('')
-  const { data, reload } = useFetch('/api/admin/properties' + qs({ status, q }), [status, q])
-  const { t, money } = useLang()
-  const toast = useToast()
-  const [reject, setReject] = useState(null)
-  const [reason, setReason] = useState('')
-  const [del, setDel] = useState(null)
-  const setSt = async (id, s, r) => { await api.post(`/api/admin/properties/${id}/status`, { status: s, reason: r }); toast(t('تم التحديث', 'Updated')); reload() }
-  const flag = async (id, f) => { await api.post(`/api/admin/properties/${id}/${f}`); reload() }
-  return (
-    <div>
-      <DashHeader title={t('إدارة العقارات', 'Listings')} subtitle={t('مراجعة ونشر وتمييز العقارات', 'Review, publish and feature listings')} />
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Tabs value={status} onChange={setStatus} tabs={[['Pending', t('بانتظار المراجعة', 'Pending')], ['Approved', t('منشورة', 'Live')], ['Hidden', t('مخفية', 'Hidden')], ['Rejected', t('مرفوضة', 'Rejected')], ['', t('الكل', 'All')]]} />
-        <div className="relative ms-auto w-full sm:w-72"><Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-ink/40" /><input className="input ps-10" placeholder={t('الاسم أو الرمز', 'Name or code')} value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      </div>
-      <Table cols={[t('العقار', 'Listing'), t('المضيف', 'Host'), t('المدينة', 'City'), t('السعر', 'Price'), t('الحالة', 'Status'), t('الإجراءات', 'Actions')]} empty={t('لا توجد عقارات', 'No listings')}
-        rows={(data || []).map(({ card: p, host, city, type }) => [
-          <span className="flex items-center gap-3"><Img src={p.image} className="size-12 rounded-xl" /><span><b className="line-clamp-1 max-w-52 whitespace-normal">{p.title}</b><span className="text-xs text-ink/50">{p.code} · {type}</span></span></span>,
-          <span>{host.fullName}<div className="text-xs text-ink/50" dir="ltr">{host.phone}</div></span>, city, money(p.pricePerNight), <StatusBadge status={p.status} />,
-          <div className="flex gap-1">
-            <Link to={`/property/${p.id}`} target="_blank" className="btn-ghost btn-sm"><ExternalLink className="size-4" /></Link>
-            {p.status !== 'Approved' && <button className="btn-soft btn-sm" onClick={() => setSt(p.id, 'Approved')}><CheckCircle2 className="size-4" />{t('موافقة', 'Approve')}</button>}
-            {p.status === 'Pending' && <button className="btn-danger btn-sm" onClick={() => setReject(p)}><X className="size-4" /></button>}
-            <button title={t('مميز', 'Featured')} className={`btn-sm btn ${p.isFeatured ? 'bg-gold text-ink' : 'bg-black/5'}`} onClick={() => flag(p.id, 'featured')}><Sparkles className="size-4" /></button>
-            <button title={t('ضمان الموقع', 'Location guarantee')} className={`btn-sm btn ${p.locationGuaranteed ? 'bg-mint text-white' : 'bg-black/5'}`} onClick={() => flag(p.id, 'guarantee')}><ShieldCheck className="size-4" /></button>
-            <button className="btn-danger btn-sm" onClick={() => setDel(p)}><Trash2 className="size-4" /></button>
-          </div>,
-        ])} />
-      <Modal open={!!reject} onClose={() => setReject(null)} title={t('سبب الرفض', 'Rejection reason')}>
-        <textarea className="input min-h-24" value={reason} onChange={(e) => setReason(e.target.value)} />
-        <button className="btn mt-4 w-full bg-coral text-white" onClick={async () => { await setSt(reject.id, 'Rejected', reason); setReject(null); setReason('') }}>{t('رفض وإشعار المضيف', 'Reject & notify host')}</button>
-      </Modal>
-      <Confirm open={!!del} onClose={() => setDel(null)} danger title={t('حذف العقار نهائياً؟', 'Delete permanently?')} text={del?.title} onConfirm={async () => { await api.del(`/api/admin/properties/${del.id}`); reload() }} />
-    </div>
-  )
-}
-
-export function AdminBookings() {
-  const [status, setStatus] = useState('')
-  const { data } = useFetch('/api/admin/bookings' + qs({ status }), [status])
-  const { t, money, date } = useLang()
-  return (
-    <div>
-      <DashHeader title={t('الحجوزات', 'Bookings')} />
-      <div className="mb-4"><Tabs value={status} onChange={setStatus} tabs={[['', t('الكل', 'All')], ['Confirmed', t('مؤكدة', 'Confirmed')], ['CheckedIn', t('جارية', 'Checked in')], ['Completed', t('مكتملة', 'Completed')], ['Cancelled', t('ملغاة', 'Cancelled')]]} /></div>
-      <Table cols={[t('الرمز', 'Code'), t('الضيف', 'Guest'), t('العقار', 'Property'), t('المضيف', 'Host'), t('الإقامة', 'Stay'), t('الدفع', 'Payment'), t('الإجمالي', 'Total'), t('الحالة', 'Status')]} empty="—"
-        rows={(data || []).map((b) => [b.code, b.guest?.fullName, <span className="line-clamp-1 max-w-48 whitespace-normal">{b.property.title}</span>, b.property.host?.fullName,
-          `${date(b.checkIn, { day: 'numeric', month: 'short' })} → ${date(b.checkOut, { day: 'numeric', month: 'short' })}`, b.paymentMethod, money(b.total), <StatusBadge status={b.status} />])} />
-    </div>
-  )
-}
 
 export function AdminServices() {
   const [tab, setTab] = useState('services')
@@ -313,7 +165,7 @@ export function AdminOffers() {
       <Modal open={!!edit} onClose={() => setEdit(null)} title={t('العرض', 'Offer')}>
         {edit && (
           <div className="space-y-3">
-            <select className="input" value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value })}><option value="hero">Hero</option><option value="offer">{t('عرض مميز', 'Offer')}</option></select>
+            <Select className="input" value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value })}><option value="hero">Hero</option><option value="offer">{t('عرض مميز', 'Offer')}</option></Select>
             <input className="input" placeholder={t('العنوان', 'Title')} value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} />
             <input className="input" placeholder={t('الوصف', 'Subtitle')} value={edit.subtitle} onChange={(e) => setEdit({ ...edit, subtitle: e.target.value })} />
             <input className="input" placeholder={t('الشارة / الموقع', 'Badge / location')} value={edit.badge || ''} onChange={(e) => setEdit({ ...edit, badge: e.target.value })} />
@@ -360,40 +212,16 @@ export function AdminNotifications() {
   )
 }
 
-export function AdminTickets() {
-  const { data, reload } = useFetch('/api/admin/tickets')
-  const { t, date } = useLang()
-  const [reply, setReply] = useState({})
-  return (
-    <div>
-      <DashHeader title={t('الدعم الفني والمساعدة', 'Support tickets')} />
-      <div className="grid gap-4 lg:grid-cols-2">
-        {data?.map((x) => (
-          <div key={x.id} className="card p-5">
-            <div className="flex items-center justify-between"><b>{x.subject}</b><StatusBadge status={x.status} /></div>
-            <div className="text-xs text-ink/50">{x.user.fullName} · {t(...roleText[x.user.role])} · <span dir="ltr">{x.user.phone}</span> · {date(x.createdAt)}</div>
-            <p className="mt-3 text-sm text-ink/75">{x.message}</p>
-            {x.reply && <div className="mt-3 rounded-2xl bg-brand-50 p-3 text-sm"><b>{t('الرد:', 'Reply:')}</b> {x.reply}</div>}
-            {x.status !== 'Closed' && (
-              <div className="mt-3 flex gap-2">
-                <input className="input !py-2 text-sm" placeholder={t('اكتب الرد…', 'Write a reply…')} value={reply[x.id] || ''} onChange={(e) => setReply({ ...reply, [x.id]: e.target.value })} />
-                <button className="btn-primary btn-sm" disabled={!reply[x.id]} onClick={async () => { await api.post(`/api/admin/tickets/${x.id}/reply`, { reply: reply[x.id] }); reload() }}>{t('رد', 'Reply')}</button>
-                <button className="btn-ghost btn-sm" onClick={async () => { await api.post(`/api/admin/tickets/${x.id}/close`); reload() }}>{t('إغلاق', 'Close')}</button>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 const settingLabels = {
   serviceFeePercent: ['رسوم الخدمة على الضيف %', 'Guest service fee %'], vatPercent: ['ضريبة القيمة المضافة %', 'VAT %'],
   minPrice: ['أدنى سعر في فلتر البحث', 'Search min price'], maxPrice: ['أعلى سعر في فلتر البحث', 'Search max price'],
   minArea: ['أدنى مساحة في الفلتر', 'Search min area'], maxArea: ['أعلى مساحة في الفلتر', 'Search max area'],
   changeFee: ['رسوم تغيير موعد الحجز', 'Date change fee'], providerCommissionPercent: ['عمولة مقدمي الخدمات %', 'Provider commission %'],
   estimateOccupancy: ['نسبة الإشغال المفترضة لحاسبة الدخل', 'Calculator occupancy rate'],
+  hostCommissionPercent: ['عمولة المنصة من المالك % (تُخصم من مبلغ الإيجار)', 'Platform commission from hosts % (of the stay amount)'],
+  minPropertyImages: ['الحد الأدنى لصور الوحدة', 'Minimum unit photos'],
+  requirePropertyPermit: ['إلزام المالك برفع تصريح الوحدة (true/false)', 'Require a unit permit (true/false)'],
+  requireVerifiedGuestToBook: ['منع الحجز قبل توثيق هوية الضيف (true/false)', 'Require verified ID to book (true/false)'],
   'site.phone': ['هاتف خدمة العملاء', 'Support phone'], 'site.email': ['البريد الإلكتروني', 'Support email'], 'site.estimateNote': ['نص توضيح حاسبة الدخل', 'Calculator explanation'],
 }
 

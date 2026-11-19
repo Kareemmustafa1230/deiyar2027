@@ -8,7 +8,8 @@ public enum PropertyStatus { Pending, Approved, Rejected, Hidden }
 public enum BookingStatus { PendingPayment, Confirmed, CheckedIn, Completed, Cancelled }
 public enum PaymentMethod { Card, BankTransfer, Tamara, Tabby, ApplePay }
 public enum ServiceBookingStatus { Pending, Accepted, Rejected, Arrived, Done, Confirmed, Cancelled }
-public enum TicketStatus { Open, Answered, Closed }
+// Stored as integers: only append new values so existing rows keep their meaning.
+public enum TicketStatus { Open, Answered, Closed, InProgress, Resolved }
 
 /// <summary>Admin-managed option lists used by search filters and the add-property wizard.</summary>
 public enum LookupKind { Category, Classification, Amenity, Kitchen, PoolType, BathType, Policy, Capacity, ServiceCategory }
@@ -27,6 +28,19 @@ public class User
     public bool IsActive { get; set; } = true;
     public bool ProfileCompleted { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public VerificationStatus VerificationStatus { get; set; } = VerificationStatus.Unverified;
+    public string? DisabledReason { get; set; }
+    /// <summary>Soft delete: personal data is wiped but bookings and the financial history stay intact.</summary>
+    public DateTime? DeletedAt { get; set; }
+    /// <summary>Temporary chat suspension after repeated attempts to share contact details.</summary>
+    public DateTime? ChatMutedUntil { get; set; }
+    /// <summary>Chat stays off until an admin reviews the account.</summary>
+    public bool ChatRestricted { get; set; }
+    /// <summary>Commission agreed with this owner; overrides the platform default unless the property has its own.</summary>
+    public decimal? CommissionPercent { get; set; }
+    public string? PayoutBankName { get; set; }
+    public string? PayoutAccountName { get; set; }
+    public string? PayoutIban { get; set; }
 }
 
 public class OtpCode
@@ -117,6 +131,14 @@ public class Property
     public int ReviewsCount { get; set; }
     public int Views { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public string? PermitNumber { get; set; }
+    public int? CancellationPolicyId { get; set; }
+    public CancellationPolicy? CancellationPolicyRef { get; set; }
+    public string? ReviewReason { get; set; }
+    public DateTime? SubmittedAt { get; set; }
+    public DateTime? ReviewedAt { get; set; }
+    public Guid? ReviewedById { get; set; }
+    public List<PropertyDocument> Documents { get; set; } = [];
     public List<PropertyImage> Images { get; set; } = [];
     public List<Lookup> Lookups { get; set; } = [];
 
@@ -150,12 +172,36 @@ public class Booking
     public decimal ExtraFees { get; set; }
     public decimal Total { get; set; }
     public decimal Refund { get; set; }
+    /// <summary>Platform commission taken from the host's share (hostCommissionPercent at booking time).</summary>
+    public decimal HostCommission { get; set; }
     public PaymentMethod PaymentMethod { get; set; }
     public BookingStatus Status { get; set; } = BookingStatus.Confirmed;
     public string? Notes { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public int? CancellationPolicyId { get; set; }
+    public CancelledBy? CancelledBy { get; set; }
+    public Guid? CancelledById { get; set; }
+    public string? CancellationReason { get; set; }
+    public DateTime? CancelledAt { get; set; }
+    public decimal CancellationPenalty { get; set; }
+    public decimal CancellationCompensation { get; set; }
+    /// <summary>Human-readable record of the rule that produced the refund, kept even if the policy changes later.</summary>
+    public string? CancellationRuleApplied { get; set; }
+    public bool DepositReleased { get; set; }
+    /// <summary>Coupon discount off the stay price. <see cref="HostFundedDiscount"/> is the part the owner carries.</summary>
+    public decimal Discount { get; set; }
+    public decimal HostFundedDiscount { get; set; }
+    public string? CouponCode { get; set; }
+    /// <summary>The commission rate in force when the booking was made; later rate changes never rewrite it.</summary>
+    public decimal CommissionPercent { get; set; }
+    public decimal GatewayFee { get; set; }
+    /// <summary>Unpaid bookings keep their dates only until this moment.</summary>
+    public DateTime? HoldExpiresAt { get; set; }
+    public DateTime? ConfirmedAt { get; set; }
 
     public int Nights => CheckOut.DayNumber - CheckIn.DayNumber;
+    /// <summary>What the stay earns the owner before any gateway fee they carry.</summary>
+    public decimal HostShare => Subtotal - HostFundedDiscount - HostCommission;
 }
 
 public class Review
@@ -173,6 +219,10 @@ public class Review
     public string Comment { get; set; } = "";
     public string? HostReply { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public bool IsHidden { get; set; }
+    public string? ModerationReason { get; set; }
+    public Guid? ModeratedById { get; set; }
+    public DateTime? ModeratedAt { get; set; }
 }
 
 public class Favorite
@@ -263,6 +313,13 @@ public class SupportTicket
     public string? Reply { get; set; }
     public TicketStatus Status { get; set; } = TicketStatus.Open;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public TicketCategory Category { get; set; } = TicketCategory.Other;
+    public TicketPriority Priority { get; set; } = TicketPriority.Normal;
+    public Guid? AssignedToId { get; set; }
+    public User? AssignedTo { get; set; }
+    public Guid? BookingId { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    public List<TicketMessage> Messages { get; set; } = [];
 }
 
 public class Message
@@ -275,6 +332,25 @@ public class Message
     public Guid? PropertyId { get; set; }
     public string Body { get; set; } = "";
     public bool IsRead { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    /// <summary>Set when this message turned out to be part of a split phone number; its text is no longer shown to anyone.</summary>
+    public DateTime? MaskedAt { get; set; }
+}
+
+/// <summary>A blocked attempt to share contact details in chat, with the penalty it triggered.</summary>
+public class ChatViolation
+{
+    public long Id { get; set; }
+    public Guid UserId { get; set; }
+    public User? User { get; set; }
+    public Guid ReceiverId { get; set; }
+    public string Kind { get; set; } = "phone";
+    public bool Split { get; set; }
+    public string Action { get; set; } = "warning";
+    /// <summary>The message with every digit hidden, so the log never stores the number itself.</summary>
+    public string? Sample { get; set; }
+    /// <summary>Cleared by an admin: no longer counts toward the penalty ladder.</summary>
+    public bool Cleared { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

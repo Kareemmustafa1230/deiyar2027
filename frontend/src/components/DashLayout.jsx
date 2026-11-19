@@ -16,38 +16,39 @@ export default function DashLayout({ roles, links, title }) {
   useEffect(() => { if (!user) requireAuth({ mode: 'login' }) }, [user]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!user) return <PageLoader />
-  if (!roles.includes(user.role)) return <Navigate to="/" replace />
+  // Each role has its own dashboard: opening someone else's sends you to yours (or home for guests).
+  if (!roles.includes(user.role)) return <Navigate to={{ Host: '/host', Provider: '/provider', Admin: '/admin' }[user.role] || '/'} replace />
 
   const nav = (
     <nav className="flex h-full flex-col gap-1 p-4">
-      <Link to="/" className="mb-6 px-2"><Logo light /></Link>
-      <div className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-white/40">{title}</div>
+      <Link to="/" className="mb-6 px-2"><Logo /></Link>
+      <div className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-brand-700/60">{title}</div>
       {links.map(([to, icon, ar, en], i) => (
         <NavLink key={to} to={to} end={i === 0}
-          className={({ isActive }) => `relative flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition ${isActive ? 'text-ink' : 'text-white/65 hover:bg-white/5 hover:text-white'}`}>
+          className={({ isActive }) => `relative flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition ${isActive ? 'text-white' : 'text-ink/65 hover:bg-brand-50 hover:text-brand-700'}`}>
           {({ isActive }) => (
             <>
-              {isActive && <motion.span layoutId="dash-active" className="absolute inset-0 rounded-2xl bg-white" transition={{ type: 'spring', damping: 30, stiffness: 400 }} />}
+              {isActive && <motion.span layoutId="dash-active" className="absolute inset-0 rounded-2xl bg-gradient-to-l from-brand-500 to-brand-700 shadow-[0_8px_20px_-8px_var(--color-brand-600)]" transition={{ type: 'spring', damping: 30, stiffness: 400 }} />}
               <Icon name={icon} className="relative size-5" />
               <span className="relative">{t(ar, en)}</span>
             </>
           )}
         </NavLink>
       ))}
-      <div className="mt-auto space-y-1 border-t border-white/10 pt-4">
-        <Link to="/" className="flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm text-white/65 hover:bg-white/5 hover:text-white"><Home className="size-5" />{t('الموقع الرئيسي', 'Main site')}</Link>
-        <button onClick={logout} className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-sm text-coral hover:bg-white/5"><LogOut className="size-5" />{t('تسجيل الخروج', 'Log out')}</button>
+      <div className="mt-auto space-y-1 border-t border-brand-100 pt-4">
+        <Link to="/" className="flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm text-ink/65 hover:bg-brand-50 hover:text-brand-700"><Home className="size-5" />{t('الصفحة الرئيسية', 'Main site')}</Link>
+        <button onClick={logout} className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-sm text-coral hover:bg-coral/10"><LogOut className="size-5" />{t('تسجيل الخروج', 'Log out')}</button>
       </div>
     </nav>
   )
 
   return (
     <div className="min-h-screen bg-sand">
-      <aside className="fixed inset-y-0 start-0 z-40 hidden w-64 bg-ink lg:block">{nav}</aside>
+      <aside className="fixed inset-y-0 start-0 z-40 hidden w-64 overflow-y-auto border-e border-brand-100 bg-white lg:block">{nav}</aside>
       <AnimatePresence>
         {open && (
           <motion.div className="fixed inset-0 z-50 bg-ink/50 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setOpen(false)}>
-            <motion.aside onClick={(e) => e.stopPropagation()} initial={{ x: ar ? '100%' : '-100%' }} animate={{ x: 0 }} exit={{ x: ar ? '100%' : '-100%' }} className="absolute inset-y-0 start-0 w-72 bg-ink">
+            <motion.aside onClick={(e) => e.stopPropagation()} initial={{ x: ar ? '100%' : '-100%' }} animate={{ x: 0 }} exit={{ x: ar ? '100%' : '-100%' }} className="absolute inset-y-0 start-0 w-72 overflow-y-auto bg-white">
               {nav}
             </motion.aside>
           </motion.div>

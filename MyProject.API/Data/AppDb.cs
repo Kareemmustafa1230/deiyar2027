@@ -23,6 +23,30 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<SupportTicket> Tickets => Set<SupportTicket>();
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<Setting> Settings => Set<Setting>();
+    public DbSet<StoredFile> Files => Set<StoredFile>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<TicketMessage> TicketMessages => Set<TicketMessage>();
+    public DbSet<IdentityVerification> Verifications => Set<IdentityVerification>();
+    public DbSet<PropertyDocument> PropertyDocuments => Set<PropertyDocument>();
+    public DbSet<CancellationPolicy> CancellationPolicies => Set<CancellationPolicy>();
+    public DbSet<CancellationRule> CancellationRules => Set<CancellationRule>();
+    public DbSet<CompensationClaim> Claims => Set<CompensationClaim>();
+    public DbSet<ClaimItem> ClaimItems => Set<ClaimItem>();
+    public DbSet<ClaimEvidence> ClaimEvidence => Set<ClaimEvidence>();
+    public DbSet<LedgerEntry> Ledger => Set<LedgerEntry>();
+    public DbSet<Transfer> Transfers => Set<Transfer>();
+    public DbSet<GuestRating> GuestRatings => Set<GuestRating>();
+    public DbSet<PropertyDay> PropertyDays => Set<PropertyDay>();
+    public DbSet<PropertyWeekdayPrice> WeekdayPrices => Set<PropertyWeekdayPrice>();
+    public DbSet<PropertySeason> PropertySeasons => Set<PropertySeason>();
+    public DbSet<PropertyDiscountRule> DiscountRules => Set<PropertyDiscountRule>();
+    public DbSet<ChatViolation> ChatViolations => Set<ChatViolation>();
+    public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<PaymentWebhookEvent> PaymentWebhookEvents => Set<PaymentWebhookEvent>();
+    public DbSet<PaymentRefund> PaymentRefunds => Set<PaymentRefund>();
+    public DbSet<Coupon> Coupons => Set<Coupon>();
+    public DbSet<CouponRedemption> CouponRedemptions => Set<CouponRedemption>();
+    public DbSet<Payment> Payments => Set<Payment>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -42,12 +66,76 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         {
             e.HasIndex(x => x.Code).IsUnique();
             e.HasIndex(x => new { x.PropertyId, x.CheckIn, x.CheckOut });
-            e.Ignore(x => x.Nights);
+            e.Ignore(x => x.Nights); e.Ignore(x => x.HostShare);
         });
         b.Entity<Favorite>().HasKey(f => new { f.UserId, f.PropertyId });
         b.Entity<Setting>().HasKey(s => s.Key);
         b.Entity<Message>().HasOne(m => m.Sender).WithMany().HasForeignKey(m => m.SenderId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<Message>().HasOne(m => m.Receiver).WithMany().HasForeignKey(m => m.ReceiverId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<Property>().HasMany(p => p.Documents).WithOne().HasForeignKey(d => d.PropertyId);
+        b.Entity<Property>().HasOne(p => p.CancellationPolicyRef).WithMany().HasForeignKey(p => p.CancellationPolicyId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<SupportTicket>().HasMany(t => t.Messages).WithOne().HasForeignKey(m => m.TicketId);
+        b.Entity<SupportTicket>().HasOne(t => t.AssignedTo).WithMany().HasForeignKey(t => t.AssignedToId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<TicketMessage>().HasOne(m => m.Sender).WithMany().HasForeignKey(m => m.SenderId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<AuditLog>(e => { e.HasIndex(a => a.CreatedAt); e.HasIndex(a => new { a.EntityType, a.EntityId }); });
+        b.Entity<IdentityVerification>().HasIndex(v => new { v.UserId, v.Status });
+        b.Entity<CancellationPolicy>().HasMany(p => p.Rules).WithOne().HasForeignKey(r => r.PolicyId);
+        b.Entity<CompensationClaim>(e =>
+        {
+            e.HasIndex(c => c.Code).IsUnique();
+            e.HasOne(c => c.Claimant).WithMany().HasForeignKey(c => c.ClaimantId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(c => c.Respondent).WithMany().HasForeignKey(c => c.RespondentId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(c => c.Booking).WithMany().HasForeignKey(c => c.BookingId).OnDelete(DeleteBehavior.Restrict);
+            e.HasMany(c => c.Items).WithOne().HasForeignKey(i => i.ClaimId);
+            e.HasMany(c => c.Evidence).WithOne().HasForeignKey(i => i.ClaimId);
+        });
+        b.Entity<LedgerEntry>(e =>
+        {
+            e.HasIndex(l => new { l.UserId, l.Kind });
+            e.HasIndex(l => l.BookingId);
+            e.HasOne(l => l.User).WithMany().HasForeignKey(l => l.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(l => l.Booking).WithMany().HasForeignKey(l => l.BookingId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<Transfer>(e =>
+        {
+            e.HasIndex(t => t.Code).IsUnique();
+            e.HasOne(t => t.Recipient).WithMany().HasForeignKey(t => t.RecipientId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<GuestRating>(e =>
+        {
+            e.HasIndex(r => r.BookingId).IsUnique();
+            e.HasOne(r => r.Host).WithMany().HasForeignKey(r => r.HostId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(r => r.Guest).WithMany().HasForeignKey(r => r.GuestId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<PropertyDay>(e => { e.HasKey(d => new { d.PropertyId, d.Date }); e.HasOne<Property>().WithMany().HasForeignKey(d => d.PropertyId).OnDelete(DeleteBehavior.Cascade); });
+        b.Entity<PropertySeason>(e => { e.HasIndex(x => new { x.PropertyId, x.From, x.To }); e.HasOne<Property>().WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade); });
+        b.Entity<PropertyDiscountRule>(e => { e.HasIndex(x => x.PropertyId); e.HasOne<Property>().WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade); });
+        b.Entity<PropertyWeekdayPrice>(e => { e.HasKey(x => new { x.PropertyId, x.Weekday }); e.HasOne<Property>().WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade); });
+        b.Entity<ChatViolation>().HasIndex(v => new { v.UserId, v.CreatedAt });
+        b.Entity<Payment>(e =>
+        {
+            e.HasIndex(x => x.Reference).IsUnique();
+            e.HasIndex(x => new { x.Provider, x.ProviderInvoiceId }).IsUnique().HasFilter("\"ProviderInvoiceId\" IS NOT NULL");
+            e.HasIndex(x => new { x.Status, x.CreatedAt });
+            e.HasIndex(x => x.BookingId);
+            e.HasOne(x => x.Booking).WithMany().HasForeignKey(x => x.BookingId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<PaymentWebhookEvent>().HasIndex(x => new { x.Provider, x.EventId }).IsUnique();
+        b.Entity<PaymentRefund>(e =>
+        {
+            e.HasIndex(x => x.Reference).IsUnique();
+            e.HasIndex(x => new { x.Status, x.UpdatedAt });
+            e.HasOne(x => x.Payment).WithMany().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<Coupon>().HasIndex(x => x.Code).IsUnique();
+        b.Entity<CouponRedemption>(e => { e.HasIndex(x => x.BookingId).IsUnique(); e.HasIndex(x => new { x.CouponId, x.UserId }); });
+        b.Entity<LedgerEntry>(e =>
+        {
+            e.HasIndex(x => x.Reference).IsUnique();
+            e.HasIndex(x => x.IdempotencyKey).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
+        });
+        b.Entity<Transfer>().HasIndex(x => x.IdempotencyKey).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
+        b.Entity<Payment>(e => { e.HasIndex(x => x.BookingId); e.HasIndex(x => new { x.Provider, x.ProviderReference }); e.HasIndex(x => new { x.Status, x.ExpiresAt }); });
         b.Entity<ServiceBooking>().HasOne(s => s.Host).WithMany().HasForeignKey(s => s.HostId).OnDelete(DeleteBehavior.Restrict);
     }
 }

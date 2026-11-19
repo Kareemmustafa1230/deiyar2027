@@ -98,9 +98,9 @@ export function RatingPill({ value, count, dark = false }) {
 
 export function ratingLabel(v, t) {
   if (v >= 9) return t('ممتاز', 'Excellent')
-  if (v >= 8) return t('جيد جداً', 'Very good')
-  if (v >= 7) return t('جيد', 'Good')
-  if (v >= 6) return t('مرضي', 'Fair')
+  if (v >= 8) return t('رائع', 'Very good')
+  if (v >= 7) return t('جيد جدًا', 'Good')
+  if (v >= 6) return t('مقبول', 'Fair')
   return t('جديد', 'New')
 }
 
@@ -186,7 +186,7 @@ export function Tabs({ tabs, value, onChange }) {
           onClick={() => onChange(key)}
           className={`relative whitespace-nowrap rounded-xl px-4 py-2 text-sm font-medium transition ${value === key ? 'text-white' : 'text-ink/60 hover:text-ink'}`}
         >
-          {value === key && <motion.span layoutId={`tab-${tabs.map((x) => x[0]).join()}`} className="absolute inset-0 rounded-xl bg-ink" />}
+          {value === key && <motion.span layoutId={`tab-${tabs.map((x) => x[0]).join()}`} className="absolute inset-0 rounded-xl bg-gradient-to-l from-brand-500 to-brand-700" />}
           <span className="relative">{label}</span>
         </button>
       ))}
@@ -201,7 +201,7 @@ export function Confirm({ open, onClose, onConfirm, title, text, danger, confirm
     <Modal open={open} onClose={onClose} title={title}>
       <p className="text-ink/70">{text}</p>
       <div className="mt-6 flex justify-end gap-2">
-        <button className="btn-ghost" onClick={onClose}>{t('تراجع', 'Back')}</button>
+        <button className="btn-ghost" onClick={onClose}>{t('رجوع', 'Back')}</button>
         <button
           className={danger ? 'btn bg-coral text-white' : 'btn-primary'}
           disabled={busy}
@@ -211,7 +211,7 @@ export function Confirm({ open, onClose, onConfirm, title, text, danger, confirm
             onClose()
           }}
         >
-          {busy && <Spinner />} {confirmText || t('تأكيد', 'Confirm')}
+          {busy && <Spinner />} {confirmText || t('أكّد', 'Confirm')}
         </button>
       </div>
     </Modal>

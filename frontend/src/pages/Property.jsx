@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
@@ -8,10 +9,13 @@ import {
 import DateRange, { nightsBetween } from '../components/DateRange'
 import { FavButton } from '../components/PropertyCard'
 import PropertyCard from '../components/PropertyCard'
+import ShareModal from '../components/ShareModal'
+import GuestFavorite from '../components/GuestFavorite'
+import ReviewsSection from '../components/ReviewsSection'
 import { PlaceMap } from '../components/MapView'
 import { Counter, Icon, Img, Modal, PageLoader, ratingLabel, Empty } from '../components/ui'
 import { api, qs } from '../lib/api'
-import { useAuth, useFetch, useMeta, useToast } from '../lib/store'
+import { useAuth, useFetch, useMeta } from '../lib/store'
 import { useLang, directions, directionKeys } from '../lib/i18n'
 
 function Lightbox({ images, start, onClose }) {
@@ -52,49 +56,102 @@ function Lightbox({ images, start, onClose }) {
   )
 }
 
-function ScoreBar({ label, value }) {
-  return (
-    <div>
-      <div className="mb-1 flex justify-between text-sm"><span className="text-ink/70">{label}</span><b>{value.toFixed(1)}</b></div>
-      <div className="h-2 overflow-hidden rounded-full bg-black/5">
-        <motion.div className="h-full rounded-full bg-gradient-to-l from-brand-500 to-brand-700" initial={{ width: 0 }} whileInView={{ width: `${value * 10}%` }} viewport={{ once: true }} transition={{ duration: 0.8 }} />
-      </div>
-    </div>
-  )
+const COMPACT_BAR_AFTER_SCROLL_PX = 420
+
+/** True once the page has scrolled and the full booking card is out of view, so the compact bar can take over. */
+function useCardOutOfView(card) {
+  const [away, setAway] = useState(false)
+  useEffect(() => {
+    let frame = 0
+    const check = () => {
+      frame = 0
+      const box = card.current?.getBoundingClientRect()
+      if (box) setAway(window.scrollY > COMPACT_BAR_AFTER_SCROLL_PX && (box.bottom < 0 || box.top > window.innerHeight))
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(check) }
+    check()
+    window.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
+    return () => {
+      window.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [card])
+  return away
 }
 
-export function BookingCard({ p, onBook }) {
-  const { t, money, date } = useLang()
+export function BookingCard({ p, onBook, initial, onStayChange, header, compactBar = true }) {
+  const { t, money, date, nightsText, num } = useLang()
+  const card = useRef(null)
+  const compact = useCardOutOfView(card) && compactBar
   const { meta } = useMeta()
-  const [range, setRange] = useState({ from: null, to: null })
-  const [guests, setGuests] = useState(1)
+  const [range, setRange] = useState({ from: initial?.from || null, to: initial?.to || null })
+  const [guests, setGuests] = useState(Math.min(initial?.guests || 1, p.capacity))
   const [open, setOpen] = useState(false)
+  useEffect(() => { onStayChange?.({ from: range.from, to: range.to, guests }) }, [onStayChange, range.from, range.to, guests])
   const nights = nightsBetween(range.from, range.to)
-  const fee = meta?.serviceFeePercent ?? 5
   const vat = meta?.vatPercent ?? 15
-  const subtotal = p.price * nights
-  const service = subtotal * fee / 100
-  const tax = (subtotal + service) * vat / 100
-  const total = subtotal + service + tax + (p.deposit || 0)
+  // The server prices each night (seasons, host calendar prices, live automatic discounts), so the box shows its quote.
+  const [quote, setQuote] = useState(null)
+  useEffect(() => {
+    if (!range.from || !range.to) return
+    let live = true
+    api.get(`/api/properties/${p.id}/quote?checkIn=${range.from}&checkOut=${range.to}`).then((r) => live && setQuote(r.quote)).catch(() => live && setQuote(null))
+    return () => { live = false }
+  }, [p.id, range.from, range.to])
+  const q = nights > 0 && quote?.nights === nights ? quote : null
+  const subtotal = q?.subtotal ?? p.price * nights
+  const service = q?.serviceFee ?? 0
+  const tax = q?.vat ?? 0
+  const total = q?.total ?? 0
+
+  const reserve = () => (nights > 0 ? onBook({ ...range, guests }) : setOpen(true))
 
   return (
-    <div className="card sticky top-24 p-6">
+    <div ref={card} className="card p-6">
+      {createPortal(
+        <AnimatePresence>
+          {compact && (
+            <motion.div initial={{ y: -80 }} animate={{ y: 0 }} exit={{ y: -80 }} transition={{ duration: 0.2 }} className="fixed inset-x-0 top-0 z-[1100] border-b border-black/10 bg-white shadow-sm">
+              <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2.5 md:px-6">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-baseline gap-x-1.5 text-sm">
+                    {nights === 0 && p.discountPercent > 0 && <span className="text-ink/40 line-through">{money(p.pricePerNight)}</span>}
+                    <b className="text-base underline">{money(nights > 0 && q ? total : p.price)}</b>
+                    <span className="text-ink/55">{nights > 0 ? t(`مقابل ${nightsText(nights)}`, `for ${nightsText(nights)}`) : `/ ${t('ليلة', 'night')}`}</span>
+                  </div>
+                  {p.rating > 0 && (
+                    <a href="#reviews" className="mt-0.5 flex items-center gap-1 text-xs text-ink/60">
+                      <Star className="size-3.5 fill-ink text-ink" /><b className="text-ink">{num(p.rating.toFixed(1))}</b> · {t(`${num(p.reviewsCount)} تقييم`, `${p.reviewsCount} reviews`)}
+                    </a>
+                  )}
+                </div>
+                <button type="button" className="btn-primary shrink-0 px-6 py-2.5 md:px-10" onClick={reserve}>{nights > 0 ? t('احجز', 'Reserve') : t('اختر تواريخك', 'Check dates')}</button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
+      {header}
       <div className="flex items-baseline gap-2">
         <span className="text-2xl font-bold">{money(p.price)}</span>
         {p.discountPercent > 0 && <span className="text-ink/40 line-through">{money(p.pricePerNight)}</span>}
         <span className="text-ink/50">/ {t('ليلة', 'night')}</span>
         {p.discountPercent > 0 && <span className="ms-auto rounded-full bg-coral/10 px-2 py-0.5 text-xs font-semibold text-coral">-{p.discountPercent}%</span>}
       </div>
+      {p.liveDiscount && <div className="mt-3 flex items-center gap-2 rounded-2xl bg-coral/10 px-3 py-2 text-sm font-semibold text-coral">⚡ {p.liveDiscount.discount}: {t(`خصم ${p.liveDiscount.percent}% الآن`, `${p.liveDiscount.percent}% off now`)}</div>}
 
       <div className="mt-5 overflow-hidden rounded-2xl border border-black/10">
         <button className="grid w-full grid-cols-2 text-start" onClick={() => setOpen(true)}>
           <div className="border-e border-black/10 p-3">
-            <div className="text-[11px] font-semibold uppercase text-ink/50">{t('الوصول', 'Check-in')}</div>
-            <div className="text-sm">{range.from ? date(range.from) : t('أضف تاريخ', 'Add date')}</div>
+            <div className="text-[11px] font-semibold uppercase text-ink/50">{t('الدخول', 'Check-in')}</div>
+            <div className="text-sm">{range.from ? date(range.from) : t('حدد التاريخ', 'Add date')}</div>
           </div>
           <div className="p-3">
-            <div className="text-[11px] font-semibold uppercase text-ink/50">{t('المغادرة', 'Check-out')}</div>
-            <div className="text-sm">{range.to ? date(range.to) : t('أضف تاريخ', 'Add date')}</div>
+            <div className="text-[11px] font-semibold uppercase text-ink/50">{t('الخروج', 'Check-out')}</div>
+            <div className="text-sm">{range.to ? date(range.to) : t('حدد التاريخ', 'Add date')}</div>
           </div>
         </button>
         <div className="flex items-center justify-between border-t border-black/10 p-3">
@@ -110,19 +167,19 @@ export function BookingCard({ p, onBook }) {
         <span>{t('الخروج', 'Out')} {p.checkOutTime}</span>
       </div>
 
-      <button className="btn-primary mt-5 w-full py-4 text-base" onClick={() => (nights > 0 ? onBook({ ...range, guests }) : setOpen(true))}>
-        {nights > 0 ? t('احجز وادفع الآن', 'Reserve & pay') : t('اختر التواريخ', 'Check availability')}
+      <button className="btn-primary mt-5 w-full py-4 text-base" onClick={reserve}>
+        {nights > 0 ? t('احجز وادفع الآن', 'Reserve & pay') : t('اختر تواريخك', 'Check availability')}
       </button>
 
       <AnimatePresence>
         {nights > 0 && (
           <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="overflow-hidden">
             <div className="mt-5 space-y-2.5 text-sm">
-              <div className="flex justify-between"><span className="text-ink/70 underline decoration-dotted">{money(p.price)} × {nights} {t('ليالٍ', 'nights')}</span><span>{money(subtotal)}</span></div>
+              <div className="flex justify-between"><span className="text-ink/70 underline decoration-dotted">{money(q?.nightPrice ?? p.price)} × {nightsText(nights)}{q && Math.abs(q.nightPrice - p.price) > 0.5 && <span className="ms-1 text-[11px] text-brand-700">({t('بالمتوسط', 'avg')})</span>}</span><span>{money(subtotal)}</span></div>
               <div className="flex justify-between"><span className="text-ink/70">{t('رسوم الخدمة', 'Service fee')}</span><span>{money(service)}</span></div>
               <div className="flex justify-between"><span className="text-ink/70">{t(`ضريبة القيمة المضافة ${vat}%`, `VAT ${vat}%`)}</span><span>{money(tax)}</span></div>
-              {p.deposit > 0 && <div className="flex justify-between"><span className="text-ink/70">{t('مبلغ التأمين (مسترد)', 'Refundable deposit')}</span><span>{money(p.deposit)}</span></div>}
-              <div className="flex justify-between border-t border-black/10 pt-3 text-base font-bold"><span>{t('الإجمالي', 'Total')}</span><span>{money(total)}</span></div>
+              {p.deposit > 0 && <div className="flex justify-between"><span className="text-ink/70">{t('التأمين (مسترد)', 'Refundable deposit')}</span><span>{money(p.deposit)}</span></div>}
+              <div className="flex justify-between border-t border-black/10 pt-3 text-base font-bold"><span>{t('المجموع', 'Total')}</span><span>{money(total)}</span></div>
             </div>
           </motion.div>
         )}
@@ -131,13 +188,13 @@ export function BookingCard({ p, onBook }) {
       <div className="mt-4 flex items-center gap-2 rounded-2xl bg-gradient-to-l from-mint/10 to-brand-50 p-3 text-xs text-ink/70">
         <span className="rounded-md bg-ink px-1.5 py-0.5 font-bold text-white">tabby</span>
         <span className="rounded-md bg-[#ffd9c9] px-1.5 py-0.5 font-bold text-ink">tamara</span>
-        {t(`قسّمها على 4 دفعات بقيمة ${money((total || p.price) / 4)} بدون فوائد`, `Split into 4 interest-free payments of ${money((total || p.price) / 4)}`)}
+        {t(`قسّط المبلغ على 4 دفعات، قيمة كل دفعة ${money((total || p.price) / 4)} بدون فوائد`, `Split into 4 interest-free payments of ${money((total || p.price) / 4)}`)}
       </div>
 
-      <Modal open={open} onClose={() => setOpen(false)} wide title={t('اختر تواريخ إقامتك', 'Select your dates')}>
+      <Modal open={open} onClose={() => setOpen(false)} wide title={t('متى تريد الوصول؟', 'Select your dates')}>
         <DateRange value={range} onChange={(v) => { setRange(v); if (v.to) setOpen(false) }} booked={p.booked} />
         <div className="mt-4 flex items-center justify-between border-t border-black/5 pt-4">
-          <span className="text-sm text-ink/60">{nights > 0 ? t(`${nights} ليالٍ`, `${nights} nights`) : t('التواريخ المشطوبة محجوزة', 'Crossed-out dates are booked')}</span>
+          <span className="text-sm text-ink/60">{nights > 0 ? nightsText(nights) : t('الأيام المشطوبة محجوزة', 'Crossed-out dates are booked')}</span>
           <button className="btn-ghost btn-sm" onClick={() => setRange({ from: null, to: null })}>{t('مسح', 'Clear')}</button>
         </div>
       </Modal>
@@ -151,11 +208,12 @@ export default function Property() {
   const { data: reviews } = useFetch(`/api/properties/${id}/reviews`, [id])
   const { t, n, num, date } = useLang()
   const { requireAuth, user } = useAuth()
-  const toast = useToast()
   const nav = useNavigate()
   const [lightbox, setLightbox] = useState(null)
   const [video, setVideo] = useState(false)
-  const [msg, setMsg] = useState(null)
+  const [sharing, setSharing] = useState(false)
+  const stay = useRef({})
+  const rememberStay = useCallback((value) => { stay.current = value }, [])
 
   const groups = useMemo(() => {
     const g = {}
@@ -164,37 +222,27 @@ export default function Property() {
   }, [p])
 
   if (loading) return <PageLoader />
-  if (error || !p) return <div className="mx-auto max-w-3xl p-10"><Empty title={t('العقار غير موجود', 'Property not found')} /></div>
+  if (error || !p) return <div className="mx-auto max-w-3xl p-10"><Empty title={t('هذا المكان غير موجود', 'Property not found')} /></div>
 
   const book = async (q) => {
     if (!(await requireAuth({ mode: 'login' }))) return
     nav(`/checkout/${p.id}` + qs({ checkIn: q.from, checkOut: q.to, guests: q.guests }))
   }
-  const share = async () => {
-    const url = window.location.href
-    if (navigator.share) navigator.share({ title: p.title, url }).catch(() => {})
-    else { await navigator.clipboard.writeText(url); toast(t('تم نسخ الرابط', 'Link copied')) }
-  }
-  const sendMessage = async () => {
-    if (!(await requireAuth())) return
-    await api.post('/api/messages', { to: p.host.id, propertyId: p.id, body: msg })
-    setMsg(null)
-    toast(t('تم إرسال رسالتك للمضيف', 'Message sent to the host'))
-  }
+  const contactHost = () => nav(`/contact-host/${p.id}` + qs({ checkIn: stay.current.from, checkOut: stay.current.to, guests: stay.current.guests }))
 
   const facts = [
     [Users, t(`${p.capacity} ضيف`, `${p.capacity} guests`)],
     [BedDouble, t(`${p.rooms} غرف نوم`, `${p.rooms} bedrooms`)],
     [BedDouble, t(`${p.singleBeds + p.doubleBeds} أسرّة`, `${p.singleBeds + p.doubleBeds} beds`)],
-    [Bath, t(`${p.bathrooms} دورات مياه`, `${p.bathrooms} baths`)],
+    [Bath, t(`${p.bathrooms} حمامات`, `${p.bathrooms} baths`)],
     [Maximize2, `${num(p.area)} م²`],
     p.pools > 0 && [Waves, t(`${p.pools} مسبح`, `${p.pools} pools`)],
     [Compass, t(...directions[directionKeys.indexOf(p.direction)] || ['', ''])],
   ].filter(Boolean)
 
   const kindTitles = {
-    Amenity: t('المزايا والمرفقات', 'Amenities'), Kitchen: t('مرافق المطبخ', 'Kitchen'), PoolType: t('المسابح', 'Pools'),
-    BathType: t('الحمامات', 'Bathrooms'), Classification: t('التصنيف', 'Style'), Category: t('مناسب لـ', 'Suitable for'), Policy: t('السياسات', 'Policies'),
+    Amenity: t('المزايا المتوفرة', 'Amenities'), Kitchen: t('تجهيزات المطبخ', 'Kitchen'), PoolType: t('المسابح', 'Pools'),
+    BathType: t('أنواع الحمامات', 'Bathrooms'), Classification: t('التصنيف', 'Style'), Category: t('يناسب', 'Suitable for'), Policy: t('القوانين', 'Policies'),
   }
   const imgs = p.images.length ? p.images : [null]
 
@@ -219,7 +267,7 @@ export default function Property() {
           </div>
         </div>
         <div className="flex gap-2">
-          <button className="btn-ghost btn-sm" onClick={share}><Share2 className="size-4" />{t('مشاركة', 'Share')}</button>
+          <button className="btn-ghost btn-sm" onClick={() => setSharing(true)}><Share2 className="size-4" />{t('شارك', 'Share')}</button>
           <FavButton id={p.id} initial={p.isFavorite} className="!size-10 border border-black/10 !shadow-none" />
         </div>
       </div>
@@ -240,6 +288,7 @@ export default function Property() {
 
       <div className="mt-10 grid gap-12 lg:grid-cols-[1fr_380px]">
         <div className="min-w-0">
+          <GuestFavorite rating={p.rating} reviewsCount={p.reviewsCount} />
           <div className="flex flex-wrap gap-3">
             {facts.map(([I, l], k) => (
               <span key={k} className="flex items-center gap-2 rounded-2xl bg-white px-4 py-3 text-sm shadow-sm"><I className="size-5 text-brand-600" />{l}</span>
@@ -251,13 +300,13 @@ export default function Property() {
               <ShieldCheck className="size-8 shrink-0 text-mint" />
               <div>
                 <div className="font-semibold">{t('موثّق من ديار', 'Verified by Diyar')}</div>
-                <p className="text-sm text-ink/60">{t('تحققنا من صحة معلومات الموقع والصور لهذا العقار.', 'We verified the location and photos of this listing.')}</p>
+                <p className="text-sm text-ink/60">{t('تأكدنا من صحة موقع المكان وصوره.', 'We verified the location and photos of this listing.')}</p>
               </div>
             </div>
           )}
 
           <section className="mt-8 border-t border-black/5 pt-8">
-            <h2 className="text-xl font-semibold">{t('عن هذا المكان', 'About this place')}</h2>
+            <h2 className="text-xl font-semibold">{t('عن المكان', 'About this place')}</h2>
             <p className="mt-3 whitespace-pre-line leading-8 text-ink/75">{p.description}</p>
             <p className="mt-3 flex items-center gap-2 text-sm text-ink/55"><MapPin className="size-4" />{p.address}</p>
           </section>
@@ -270,17 +319,22 @@ export default function Property() {
               <div className="text-lg font-semibold">{p.host.fullName}</div>
               <div className="mt-0.5 flex flex-wrap gap-3 text-sm text-ink/60">
                 {p.host.rating > 0 && <span className="flex items-center gap-1"><Star className="size-4 fill-gold text-gold" />{p.host.rating.toFixed(1)}</span>}
-                <span>{t(`${p.host.properties} عقار`, `${p.host.properties} listings`)}</span>
-                <span>{t('مضيف منذ', 'Host since')} {date(p.host.since, { year: 'numeric', month: 'long' })}</span>
+                <span>{t(`${p.host.properties} مكان`, `${p.host.properties} listings`)}</span>
+                <span>{t('مضيف من', 'Host since')} {date(p.host.since, { year: 'numeric', month: 'long' })}</span>
               </div>
               {p.host.bio && <p className="mt-2 text-sm text-ink/70">{p.host.bio}</p>}
             </div>
-            {user?.id !== p.host.id && <button className="btn-ghost" onClick={() => setMsg('')}><MessageCircle className="size-4" />{t('راسل المضيف', 'Message host')}</button>}
+            {user?.id !== p.host.id && <button className="btn-ghost" onClick={contactHost}><MessageCircle className="size-4" />{t('راسل المضيف', 'Message host')}</button>}
           </section>
+        </div>
 
+        <div><BookingCard p={p} onBook={book} onStayChange={rememberStay} /></div>
+      </div>
+
+      <div className="min-w-0">
           {/* Specs & features */}
           <section className="mt-10 border-t border-black/5 pt-8">
-            <h2 className="text-xl font-semibold">{t('المواصفات والمزايا', 'Specs & features')}</h2>
+            <h2 className="text-xl font-semibold">{t('ما يقدمه المكان', 'Specs & features')}</h2>
             <div className="mt-5 space-y-6">
               {Object.entries(kindTitles).filter(([k]) => groups[k]).map(([k, title]) => (
                 <div key={k}>
@@ -302,54 +356,22 @@ export default function Property() {
             <div className="rounded-3xl bg-white p-6 shadow-sm">
               <h3 className="flex items-center gap-2 font-semibold"><CalendarDays className="size-5 text-brand-600" />{t('شروط الحجز', 'Booking terms')}</h3>
               <ul className="mt-3 space-y-2 text-sm text-ink/70">
-                <li>• {t(`الدخول من ${p.checkInTime} — الخروج حتى ${p.checkOutTime}`, `Check-in from ${p.checkInTime} — check-out by ${p.checkOutTime}`)}</li>
-                <li>• {p.deposit > 0 ? t(`مبلغ تأمين مسترد: ${p.deposit} ر.س`, `Refundable deposit: SAR ${p.deposit}`) : t('بدون مبلغ تأمين', 'No security deposit')}</li>
-                <li>• {t(`الحد الأقصى للضيوف: ${p.capacity}`, `Maximum guests: ${p.capacity}`)}</li>
+                <li>• {t(`الدخول من ${p.checkInTime} — والخروج حتى ${p.checkOutTime}`, `Check-in from ${p.checkInTime} — check-out by ${p.checkOutTime}`)}</li>
+                <li>• {p.deposit > 0 ? t(`تأمين مسترد: ${p.deposit} ر.س`, `Refundable deposit: SAR ${p.deposit}`) : t('بدون تأمين', 'No security deposit')}</li>
+                <li>• {t(`أقصى عدد للضيوف: ${p.capacity}`, `Maximum guests: ${p.capacity}`)}</li>
               </ul>
             </div>
             <div className="rounded-3xl bg-white p-6 shadow-sm">
-              <h3 className="flex items-center gap-2 font-semibold"><Info className="size-5 text-brand-600" />{t('سياسة الإلغاء والاسترجاع', 'Cancellation & refunds')}</h3>
+              <h3 className="flex items-center gap-2 font-semibold"><Info className="size-5 text-brand-600" />{t('ما المبلغ المسترد عند الإلغاء؟', 'Cancellation & refunds')}</h3>
               <p className="mt-3 text-sm text-ink/70">
                 {p.freeCancellation && <span className="mb-2 flex items-center gap-1 font-semibold text-mint"><BadgeCheck className="size-4" />{t('إلغاء مجاني', 'Free cancellation')}</span>}
-                {p.cancellationPolicy || t('غير قابل للاسترداد', 'Non-refundable')}
+                {p.cancellationPolicy || t('المبلغ غير مسترد', 'Non-refundable')}
               </p>
             </div>
           </section>
 
           {/* Reviews */}
-          <section id="reviews" className="mt-10 scroll-mt-24 border-t border-black/5 pt-8">
-            <h2 className="flex items-center gap-2 text-xl font-semibold">
-              <Star className="size-6 fill-gold text-gold" />
-              {reviews?.summary.count ? `${reviews.summary.overall.toFixed(1)} · ${t(`${num(reviews.summary.count)} تقييم`, `${num(reviews.summary.count)} reviews`)}` : t('لا توجد تقييمات بعد', 'No reviews yet')}
-            </h2>
-            {reviews?.summary.count > 0 && (
-              <>
-                <div className="mt-5 grid gap-x-10 gap-y-4 md:grid-cols-2">
-                  <ScoreBar label={t('التقييم العام', 'Overall')} value={reviews.summary.overall} />
-                  <ScoreBar label={t('مصداقية المعلومات', 'Accuracy')} value={reviews.summary.accuracy} />
-                  <ScoreBar label={t('النظافة', 'Cleanliness')} value={reviews.summary.cleanliness} />
-                  <ScoreBar label={t('المرافق', 'Facilities')} value={reviews.summary.facilities} />
-                  <ScoreBar label={t('المضيف', 'Host')} value={reviews.summary.host} />
-                </div>
-                <div className="mt-8 grid gap-4 md:grid-cols-2">
-                  {reviews.items.slice(0, 8).map((r) => (
-                    <div key={r.id} className="rounded-3xl bg-white p-5 shadow-sm">
-                      <div className="flex items-center gap-3">
-                        <Img src={r.avatar} className="size-10 rounded-full" />
-                        <div className="flex-1">
-                          <div className="font-semibold">{r.guest}</div>
-                          <div className="text-xs text-ink/50">{date(r.createdAt, { month: 'long', year: 'numeric' })}</div>
-                        </div>
-                        <span className="rounded-xl bg-brand-50 px-2 py-1 text-sm font-bold text-brand-700">{r.overall}/10</span>
-                      </div>
-                      <p className="mt-3 text-sm leading-7 text-ink/75">{r.comment}</p>
-                      {r.hostReply && <div className="mt-3 rounded-2xl bg-sand p-3 text-sm"><b className="text-ink/60">{t('رد المضيف:', 'Host reply:')}</b> {r.hostReply}</div>}
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </section>
+          <ReviewsSection data={reviews} rating={p.rating} />
 
           {/* Map */}
           <section className="mt-10 border-t border-black/5 pt-8">
@@ -359,14 +381,11 @@ export default function Property() {
             </p>
             <div className="mt-4 h-96 overflow-hidden rounded-3xl"><PlaceMap lat={p.lat} lng={p.lng} exact={p.exact} className="h-full w-full" /></div>
           </section>
-        </div>
-
-        <div><BookingCard p={p} onBook={book} /></div>
       </div>
 
       {p.similar?.length > 0 && (
         <section className="mt-16">
-          <h2 className="section-title mb-6">{t('عقارات مشابهة', 'Similar stays')}</h2>
+          <h2 className="section-title mb-6">{t('أماكن مشابهة', 'Similar stays')}</h2>
           <div className="grid gap-x-5 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
             {p.similar.map((s, i) => <PropertyCard key={s.id} p={s} index={i} />)}
           </div>
@@ -377,10 +396,7 @@ export default function Property() {
       <Modal open={video} onClose={() => setVideo(false)} wide>
         {p.videoUrl && <div className="aspect-video overflow-hidden rounded-2xl"><iframe src={p.videoUrl.replace('watch?v=', 'embed/')} className="h-full w-full" allowFullScreen title="video" /></div>}
       </Modal>
-      <Modal open={msg != null} onClose={() => setMsg(null)} title={t(`راسل ${p.host.fullName}`, `Message ${p.host.fullName}`)}>
-        <textarea className="input min-h-32" value={msg || ''} onChange={(e) => setMsg(e.target.value)} placeholder={t('اكتب استفسارك…', 'Write your question…')} />
-        <button className="btn-primary mt-4 w-full" disabled={!msg?.trim()} onClick={sendMessage}>{t('إرسال', 'Send')}</button>
-      </Modal>
+      <ShareModal property={p} open={sharing} onClose={() => setSharing(false)} />
     </div>
   )
 }

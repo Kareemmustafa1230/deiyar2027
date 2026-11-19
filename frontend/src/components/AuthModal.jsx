@@ -8,12 +8,12 @@ import { useAuth, useToast } from '../lib/store'
 import { useLang } from '../lib/i18n'
 
 const errors = {
-  invalid_phone: ['رقم الهاتف غير صحيح', 'Invalid phone number'],
-  not_registered: ['هذا الرقم غير مسجل، يرجى إنشاء حساب أولاً', 'This number is not registered. Please sign up first.'],
-  already_registered: ['هذا الرقم مسجل مسبقاً، سجّل الدخول', 'This number is already registered. Please log in.'],
+  invalid_phone: ['رقم الجوال غير صحيح', 'Invalid phone number'],
+  not_registered: ['هذا الرقم غير مسجّل لدينا، يرجى إنشاء حساب أولًا', 'This number is not registered. Please sign up first.'],
+  already_registered: ['هذا الرقم مسجّل مسبقًا، يرجى تسجيل الدخول', 'This number is already registered. Please log in.'],
   invalid_code: ['رمز التحقق غير صحيح', 'Incorrect verification code'],
-  code_expired: ['انتهت صلاحية الرمز، اطلب رمزاً جديداً', 'Code expired, request a new one'],
-  account_disabled: ['تم إيقاف هذا الحساب', 'This account is disabled'],
+  code_expired: ['انتهت صلاحية الرمز، اطلب رمزًا جديدًا', 'Code expired, request a new one'],
+  account_disabled: ['هذا الحساب موقوف', 'This account is disabled'],
   terms_required: ['يجب الموافقة على الشروط والأحكام', 'You must accept the terms'],
 }
 
@@ -47,12 +47,12 @@ export default function AuthModal() {
     modal?.resolve?.(u)
     setModal(null)
   }
-  const errText = (e) => t(...(errors[e.code] || ['حدث خطأ، حاول مجدداً', 'Something went wrong']))
+  const errText = (e) => t(...(errors[e.code] || ['حدث خطأ، حاول مرة أخرى', 'Something went wrong']))
 
   const send = async (e) => {
     e?.preventDefault()
     if (mode === 'register' && (!form.fullName.trim() || !form.terms)) {
-      setErr(t(...(!form.terms ? errors.terms_required : ['الاسم مطلوب', 'Name is required'])))
+      setErr(t(...(!form.terms ? errors.terms_required : ['اكتب اسمك', 'Name is required'])))
       return
     }
     setBusy(true); setErr('')
@@ -76,7 +76,7 @@ export default function AuthModal() {
         role: modal?.role || null, acceptTerms: form.terms,
       })
       setSession(r)
-      toast(t(`أهلاً ${r.user.fullName} 👋`, `Welcome ${r.user.fullName} 👋`))
+      toast(t(`أهلًا ${r.user.fullName} 👋`, `Welcome ${r.user.fullName} 👋`))
       close(r.user)
     } catch (e) {
       setErr(errText(e))
@@ -108,12 +108,12 @@ export default function AuthModal() {
             {step === 'phone' ? <Phone className="size-7" /> : <ShieldCheck className="size-7" />}
           </div>
           <h2 className="text-2xl font-semibold">
-            {step === 'code' ? t('أدخل رمز التحقق', 'Enter verification code') : mode === 'login' ? t('تسجيل الدخول', 'Log in') : t('إنشاء حساب جديد', 'Create an account')}
+            {step === 'code' ? t('اكتب رمز التحقق', 'Enter verification code') : mode === 'login' ? t('تسجيل الدخول', 'Log in') : t('إنشاء حساب جديد', 'Create an account')}
           </h2>
           <p className="mt-1 text-sm text-ink/60">
             {step === 'code'
-              ? t(`أرسلنا رمزاً مكوناً من 6 أرقام إلى ${form.phone}`, `We sent a 6-digit code to ${form.phone}`)
-              : t('التسجيل يتم عبر رقم الجوال ورمز تحقق SMS', 'Sign in with your phone number and an SMS code')}
+              ? t(`أرسلنا رمزًا من 6 أرقام إلى ${form.phone}`, `We sent a 6-digit code to ${form.phone}`)
+              : t('سجّل برقم جوالك وسيصلك رمز تحقق برسالة نصية', 'Sign in with your phone number and an SMS code')}
           </p>
         </div>
 
@@ -122,7 +122,7 @@ export default function AuthModal() {
             {mode === 'register' && (
               <>
                 <div>
-                  <label className="label">{t('الاسم الكامل', 'Full name')}</label>
+                  <label className="label">{t('اسمك الكامل', 'Full name')}</label>
                   <input className="input" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} autoFocus />
                 </div>
                 <div>
@@ -158,12 +158,12 @@ export default function AuthModal() {
             )}
             {err && <p className="rounded-xl bg-coral/10 px-3 py-2 text-sm text-coral">{err}</p>}
             <button className="btn-primary w-full py-3.5 text-base" disabled={busy || form.phone.length < 9}>
-              {busy && <Spinner />} {t('إرسال رمز التحقق', 'Send code')}
+              {busy && <Spinner />} {t('إرسال الرمز', 'Send code')}
             </button>
             <p className="text-center text-sm text-ink/60">
               {mode === 'login' ? t('ليس لديك حساب؟ ', "Don't have an account? ") : t('لديك حساب؟ ', 'Have an account? ')}
               <button type="button" className="font-semibold text-brand-600" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setErr('') }}>
-                {mode === 'login' ? t('أنشئ حساباً', 'Sign up') : t('سجّل الدخول', 'Log in')}
+                {mode === 'login' ? t('إنشاء حساب', 'Sign up') : t('تسجيل الدخول', 'Log in')}
               </button>
             </p>
           </form>
@@ -196,7 +196,7 @@ export default function AuthModal() {
                 <ArrowRight className={`size-4 ${ar ? '' : 'rotate-180'}`} /> {t('تغيير الرقم', 'Change number')}
               </button>
               <button className="font-semibold text-brand-600 disabled:text-ink/30" disabled={timer > 0 || busy} onClick={send}>
-                {timer > 0 ? t(`إعادة الإرسال بعد ${timer}ث`, `Resend in ${timer}s`) : t('إعادة إرسال الرمز', 'Resend code')}
+                {timer > 0 ? t(`يمكنك إعادة الإرسال بعد ${timer} ث`, `Resend in ${timer}s`) : t('إعادة إرسال الرمز', 'Resend code')}
               </button>
             </div>
           </div>

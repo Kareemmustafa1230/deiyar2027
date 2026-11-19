@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import {
   Bell, CalendarCheck, Heart, Globe, LayoutDashboard, LifeBuoy, LogOut, Menu, Plus, Tag, User, X,
   Mail, Phone, Apple, Play,
+  MessageSquare,
 } from 'lucide-react'
 import { Icon, Logo, Img } from './ui'
 import { useAuth, useMeta } from '../lib/store'
@@ -28,11 +29,12 @@ function UserMenu() {
   }, [])
   const dash = { Host: '/host', Provider: '/provider', Admin: '/admin' }[user.role]
   const items = [
-    dash && [dash, LayoutDashboard, t('لوحة التحكم', 'Dashboard')],
+    dash && [dash, LayoutDashboard, t('لوحتي', 'Dashboard')],
     ['/bookings', CalendarCheck, t('حجوزاتي', 'My bookings')],
     ['/favorites', Heart, t('المفضلة', 'Favorites')],
+    ['/messages', MessageSquare, t('الرسائل', 'Messages')],
     ['/notifications', Bell, t('الإشعارات', 'Notifications'), unread],
-    ['/profile', User, t('الملف الشخصي', 'Profile')],
+    ['/profile', User, t('حسابي', 'Profile')],
     ['/support', LifeBuoy, t('الدعم والمساعدة', 'Help & support')],
   ].filter(Boolean)
   return (
@@ -101,12 +103,12 @@ export function Navbar() {
             <NavLink key={x.id} to={`/search?typeIds=${x.id}`} className={linkCls}>{n(x)}</NavLink>
           ))}
           <NavLink to="/search?offers=true" className={`${linkCls} flex items-center gap-1`}>
-            <Tag className="size-4 text-coral" /> {t('عروض خاصة', 'Deals')}
+            <Tag className="size-4 text-coral" /> {t('عروض لك', 'Deals')}
           </NavLink>
         </nav>
         <div className="ms-auto flex items-center gap-2">
           <Link to="/host-with-us" className={`hidden lg:inline-flex ${linkCls} items-center gap-1`}>
-            <Plus className="size-4" /> {t('أضف عقارك', 'List your property')}
+            <Plus className="size-4" /> {t('أضف مكانك', 'List your property')}
           </Link>
           <button onClick={toggle} className={`${linkCls} flex items-center gap-1`} aria-label="language">
             <Globe className="size-4" /> {t('EN', 'ع')}
@@ -131,7 +133,7 @@ export function Navbar() {
                   <Icon name={x.icon} className="size-4 text-brand-600" /> {n(x)}
                 </Link>
               ))}
-              <Link to="/host-with-us" className="btn-soft col-span-2">{t('أضف عقارك', 'List your property')}</Link>
+              <Link to="/host-with-us" className="btn-soft col-span-2">{t('أضف مكانك', 'List your property')}</Link>
               {!user && <button className="btn-primary col-span-2" onClick={() => requireAuth({ mode: 'login' })}>{t('تسجيل الدخول', 'Log in')}</button>}
             </div>
           </motion.div>
@@ -151,7 +153,7 @@ export function Footer() {
         <div className="lg:col-span-2">
           <Logo light />
           <p className="mt-4 max-w-sm text-sm leading-7 text-white/60">
-            {t('ديار منصة سعودية لحجز الشاليهات والفلل والشقق والمزارع للإيجار اليومي، بحجز فوري مضمون ودفع آمن ودعم على مدار الساعة.',
+            {t('ديار منصة سعودية لحجز الشاليهات والفلل والشقق والمزارع باليوم، بحجز فوري ومضمون، ودفع آمن، ودعم على مدار الساعة.',
               'Diyar is a Saudi platform for booking chalets, villas, apartments and farms by the night — instant confirmation, secure payments and 24/7 support.')}
           </p>
           <div className="mt-6 flex gap-2">
@@ -161,7 +163,7 @@ export function Footer() {
           </div>
         </div>
         <div>
-          <h4 className="mb-4 font-semibold">{t('اكتشف', 'Discover')}</h4>
+          <h4 className="mb-4 font-semibold">{t('استكشف', 'Discover')}</h4>
           <ul className="space-y-2.5 text-sm text-white/60">
             <li><Link to="/search?offers=true" className="hover:text-white">{t('العروض', 'Offers')}</Link></li>
             {meta?.types?.slice(0, 5).map((x) => <li key={x.id}><Link to={`/search?typeIds=${x.id}`} className="hover:text-white">{n(x)}</Link></li>)}
@@ -171,7 +173,7 @@ export function Footer() {
           <h4 className="mb-4 font-semibold">{t('ديار', 'Diyar')}</h4>
           <ul className="space-y-2.5 text-sm text-white/60">
             <li><Link to="/about" className="hover:text-white">{t('من نحن', 'About us')}</Link></li>
-            <li><Link to="/host-with-us" className="hover:text-white">{t('أضف عقارك', 'Become a host')}</Link></li>
+            <li><Link to="/host-with-us" className="hover:text-white">{t('أضف مكانك', 'Become a host')}</Link></li>
             <li><Link to="/faq" className="hover:text-white">{t('الأسئلة الشائعة', 'FAQ')}</Link></li>
             <li><Link to="/terms" className="hover:text-white">{t('الشروط والأحكام', 'Terms of use')}</Link></li>
             <li><Link to="/privacy" className="hover:text-white">{t('سياسة الخصوصية', 'Privacy policy')}</Link></li>

@@ -113,6 +113,8 @@ public static class PublicEndpoints
                 query = query.Where(x => x.Capacity >= (cap.Min ?? 0) && x.Capacity <= (cap.Max ?? 1000));
             if (q.CheckIn is { } ci && q.CheckOut is { } co && co > ci)
                 query = query.Where(x => !db.Bookings.Any(b => b.PropertyId == x.Id && b.Status != BookingStatus.Cancelled && b.CheckIn < co && b.CheckOut > ci));
+            if (q.CheckIn is { } ci2 && q.CheckOut is { } co2 && co2 > ci2)
+                query = query.Where(x => !db.PropertyDays.Any(d => d.PropertyId == x.Id && d.Blocked && d.Date >= ci2 && d.Date < co2));
             if (q.Lat is { } lat && q.Lng is { } lng)
             {
                 var center = new Point(lng, lat) { SRID = 4326 };
@@ -137,7 +139,7 @@ public static class PublicEndpoints
             return new { total, page, pageSize, items };
         });
 
-        api.MapGet("/properties/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal p) =>
+        api.MapGet("/properties/{id:guid}", async (Guid id, AppDb db, ClaimsPrincipal p, PricingService pricing) =>
         {
             var x = await db.Properties
                 .Include(x => x.City).Include(x => x.District).Include(x => x.Type).Include(x => x.Host)
@@ -162,7 +164,7 @@ public static class PublicEndpoints
                 x.Id, x.Code, x.Title, x.Description, x.Address, x.Area, x.Rooms, x.MasterRooms, x.SingleBeds, x.DoubleBeds,
                 x.Bathrooms, x.Pools, x.Capacity, x.PricePerNight, price = x.EffectivePrice, x.DiscountPercent, x.Deposit,
                 x.FreeCancellation, x.CancellationPolicy, x.CheckInTime, x.CheckOutTime, x.VideoUrl, x.LocationGuaranteed,
-                x.Rating, x.ReviewsCount, x.Status, x.Direction, x.IsFeatured,
+                x.Rating, x.ReviewsCount, x.Status, x.Direction, x.IsFeatured, x.CancellationPolicyId,
                 city = new Name(x.City!.NameAr, x.City.NameEn), district = new Name(x.District!.NameAr, x.District.NameEn),
                 type = new Name(x.Type!.NameAr, x.Type.NameEn), x.CityId, x.DistrictId, x.TypeId,
                 lat = exact ? x.Lat : Math.Round(x.Lat, 2), lng = exact ? x.Lng : Math.Round(x.Lng, 2), exact,
@@ -174,9 +176,14 @@ public static class PublicEndpoints
                     properties = await db.Properties.CountAsync(o => o.HostId == x.HostId && o.Status == PropertyStatus.Approved),
                     rating = await db.Properties.Where(o => o.HostId == x.HostId && o.ReviewsCount > 0).AverageAsync(o => (double?)o.Rating) ?? 0,
                 },
-                booked = await db.Bookings.Where(b => b.PropertyId == id && b.Status != BookingStatus.Cancelled && b.CheckOut >= today)
-                    .Select(b => new { from = b.CheckIn, to = b.CheckOut }).ToListAsync(),
+                // Booked stays plus nights the host closed on the calendar (each closed night is a one-night range).
+                booked = (await db.Bookings.Where(b => b.PropertyId == id && b.Status != BookingStatus.Cancelled && b.CheckOut >= today)
+                    .Select(b => new { from = b.CheckIn, to = b.CheckOut }).ToListAsync())
+                    .Concat((await db.PropertyDays.Where(d => d.PropertyId == id && d.Blocked && d.Date >= today).Select(d => d.Date).ToListAsync())
+                        .Select(d => new { from = d, to = d.AddDays(1) })),
                 isFavorite = uid != null && await db.Favorites.AnyAsync(f => f.UserId == uid && f.PropertyId == id),
+                // Automatic discount running right now (e.g. last-minute deal for tonight), shown as a badge.
+                liveDiscount = await LiveDiscount(db, pricing, x, today),
                 similar = await db.Properties.Where(o => o.Status == PropertyStatus.Approved && o.Id != id && (o.TypeId == x.TypeId || o.CityId == x.CityId))
                     .OrderByDescending(o => o.TypeId == x.TypeId && o.CityId == x.CityId).ThenByDescending(o => o.Rating).Take(6).Select(Map.Card).ToListAsync(),
             });
@@ -184,11 +191,26 @@ public static class PublicEndpoints
 
         api.MapGet("/properties/{id:guid}/reviews", async (Guid id, AppDb db) =>
         {
-            var reviews = db.Reviews.Where(r => r.PropertyId == id);
+            var reviews = db.Reviews.Where(r => r.PropertyId == id && !r.IsHidden);
+            var rows = await reviews.OrderByDescending(r => r.CreatedAt).Take(MaxListedReviews).Select(r => new
+            {
+                r.Id, r.Overall, r.Comment, r.HostReply, r.CreatedAt, guest = r.Guest!.FullName, avatar = r.Guest.AvatarUrl, guestSince = r.Guest.CreatedAt,
+                stay = db.Bookings.Where(b => b.Id == r.BookingId).Select(b => new { b.CheckIn, b.CheckOut }).FirstOrDefault(),
+            }).ToListAsync();
+            var items = rows.Select(r => new
+            {
+                r.Id, r.Overall, r.Comment, r.HostReply, r.CreatedAt, r.guest, r.avatar,
+                memberYears = (int)((DateTime.UtcNow - r.guestSince).TotalDays / 365.25),
+                nights = r.stay == null ? 0 : r.stay.CheckOut.DayNumber - r.stay.CheckIn.DayNumber,
+                topics = ReviewTopics.Of(r.Comment),
+            }).ToList();
+            var scores = await reviews.GroupBy(r => r.Overall).Select(g => new { score = g.Key, count = g.Count() }).ToListAsync();
             return new
             {
                 summary = new
                 {
+                    // Scores are out of 10 and guests rate with 5 stars, so each star covers two score points.
+                    distribution = Enumerable.Range(1, 5).Reverse().Select(stars => new { stars, count = scores.Where(s => (s.score + 1) / 2 == stars).Sum(s => s.count) }),
                     overall = await reviews.AverageAsync(r => (double?)r.Overall) ?? 0,
                     accuracy = await reviews.AverageAsync(r => (double?)r.Accuracy) ?? 0,
                     cleanliness = await reviews.AverageAsync(r => (double?)r.Cleanliness) ?? 0,
@@ -196,12 +218,16 @@ public static class PublicEndpoints
                     host = await reviews.AverageAsync(r => (double?)r.HostScore) ?? 0,
                     count = await reviews.CountAsync(),
                 },
-                items = await reviews.OrderByDescending(r => r.CreatedAt).Take(50).Select(r => new
-                {
-                    r.Id, r.Overall, r.Comment, r.HostReply, r.CreatedAt, guest = r.Guest!.FullName, avatar = r.Guest.AvatarUrl,
-                }).ToListAsync(),
+                topics = ReviewTopics.All.Select(t => new { t.Key, t.Ar, t.En, t.Emoji, count = items.Count(r => r.topics.Contains(t.Key)) })
+                    .Where(t => t.count > 0).OrderByDescending(t => t.count),
+                items,
             };
         });
+
+        // Active cancellation policies (for the host wizard and the unit page).
+        api.MapGet("/cancellation-policies", async (AppDb db) => await db.CancellationPolicies.Where(x => x.IsActive).OrderByDescending(x => x.IsDefault)
+            .Select(x => new { x.Id, x.NameAr, x.NameEn, x.Description, x.IsDefault, x.RefundServiceFee, rules = x.Rules.OrderBy(r => r.CancelledBy).ThenByDescending(r => r.MinHoursBeforeCheckIn).ToList() })
+            .ToListAsync());
 
         api.MapGet("/properties/{id:guid}/quote", async (Guid id, DateOnly checkIn, DateOnly checkOut, AppDb db, PricingService pricing) =>
         {
@@ -258,6 +284,21 @@ public static class PublicEndpoints
         api.MapGet("/settings/public", async (AppDb db) =>
             await db.Settings.Where(s => s.Key.StartsWith("site.")).ToDictionaryAsync(s => s.Key, s => s.Value));
     }
+
+    /// <summary>The automatic discount running right now on a night that can still be booked (not taken, not closed), if any.</summary>
+    static async Task<object?> LiveDiscount(AppDb db, PricingService pricing, Property x, DateOnly today)
+    {
+        var nights = (await pricing.NightsAsync(x, today, today.AddDays(8))).Where(n => n.DiscountPercent > 0).ToList();
+        if (nights.Count == 0) return null;
+        var end = today.AddDays(8);
+        var taken = await db.Bookings.Where(b => b.PropertyId == x.Id && b.Status != BookingStatus.Cancelled && b.CheckIn < end && b.CheckOut > today)
+            .Select(b => new { b.CheckIn, b.CheckOut }).ToListAsync();
+        var closed = await db.PropertyDays.Where(d => d.PropertyId == x.Id && d.Blocked && d.Date >= today && d.Date < end).Select(d => d.Date).ToListAsync();
+        return nights.Where(n => !closed.Contains(n.Date) && !taken.Any(b => b.CheckIn <= n.Date && b.CheckOut > n.Date))
+            .Select(n => new { n.Discount, percent = n.DiscountPercent, n.Date }).FirstOrDefault();
+    }
+
+    const int MaxListedReviews = 300;
 
     static async Task<object> Stats(AppDb db) => new
     {

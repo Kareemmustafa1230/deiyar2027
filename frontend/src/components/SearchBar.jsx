@@ -36,7 +36,7 @@ function Pop({ open, onClose, children, className = '' }) {
 
 export default function SearchBar({ initial = {}, compact = false }) {
   const { meta } = useMeta()
-  const { t, n, date } = useLang()
+  const { t, n, date, nightsText } = useLang()
   const nav = useNavigate()
   const [q, setQ] = useState({ q: '', cityId: '', typeIds: '', checkIn: null, checkOut: null, guests: 1, ...initial })
   const [open, setOpen] = useState(null)
@@ -53,15 +53,15 @@ export default function SearchBar({ initial = {}, compact = false }) {
   return (
     <form onSubmit={submit} className={`relative flex flex-col gap-1 rounded-[28px] bg-white p-2 text-ink shadow-float md:flex-row md:items-center ${compact ? 'md:rounded-full' : ''}`}>
       <div className={cell} onClick={() => setOpen('city')}>
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink/50"><MapPin className="size-3.5" />{t('الوجهة', 'Where')}</div>
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink/50"><MapPin className="size-3.5" />{t('ما وجهتك؟', 'Where')}</div>
         <input
           className="w-full truncate bg-transparent text-sm font-medium outline-none placeholder:text-ink/40"
-          placeholder={t('ابحث بالمدينة أو الحي أو اسم العقار', 'City, district, or property')}
+          placeholder={t('ابحث بالمدينة أو الحي أو اسم المكان', 'City, district, or property')}
           value={q.q || (q.cityId && n(meta?.cities?.find((c) => c.id == q.cityId))) || ''}
           onChange={(e) => setQ({ ...q, q: e.target.value, cityId: '' })}
         />
         <Pop open={open === 'city'} onClose={() => setOpen(null)} className="w-full min-w-72 md:w-96">
-          <div className="mb-3 text-sm font-semibold text-ink/60">{t('مدن مقترحة', 'Popular cities')}</div>
+          <div className="mb-3 text-sm font-semibold text-ink/60">{t('مدن نقترحها لك', 'Popular cities')}</div>
           <div className="grid grid-cols-2 gap-2">
             {meta?.cities?.map((c) => (
               <button
@@ -79,8 +79,8 @@ export default function SearchBar({ initial = {}, compact = false }) {
 
       <div className="hidden h-8 w-px bg-black/10 md:block" />
       <div className={cell} onClick={() => setOpen('type')}>
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink/50"><Building2 className="size-3.5" />{t('نوع العقار', 'Type')}</div>
-        <div className="truncate text-sm font-medium">{q.typeIds ? n(meta?.types?.find((x) => x.id == q.typeIds)) : <span className="text-ink/40">{t('كل الأنواع', 'All types')}</span>}</div>
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink/50"><Building2 className="size-3.5" />{t('نوع المكان', 'Type')}</div>
+        <div className="truncate text-sm font-medium">{q.typeIds ? n(meta?.types?.find((x) => x.id == q.typeIds)) : <span className="text-ink/40">{t('الكل', 'All types')}</span>}</div>
         <Pop open={open === 'type'} onClose={() => setOpen(null)} className="w-72">
           <div className="grid grid-cols-2 gap-2">
             <button type="button" className={`chip justify-center ${!q.typeIds ? 'chip-on' : ''}`} onClick={(e) => { e.stopPropagation(); setQ({ ...q, typeIds: '' }); setOpen('dates') }}>{t('الكل', 'All')}</button>
@@ -93,23 +93,23 @@ export default function SearchBar({ initial = {}, compact = false }) {
 
       <div className="hidden h-8 w-px bg-black/10 md:block" />
       <div className={cell} onClick={() => setOpen('dates')}>
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink/50"><CalendarDays className="size-3.5" />{t('التواريخ', 'Dates')}</div>
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink/50"><CalendarDays className="size-3.5" />{t('متى؟', 'Dates')}</div>
         <div className="truncate text-sm font-medium">
-          {q.checkIn ? `${date(q.checkIn, { day: 'numeric', month: 'short' })} → ${q.checkOut ? date(q.checkOut, { day: 'numeric', month: 'short' }) : '…'}` : <span className="text-ink/40">{t('الوصول - المغادرة', 'Check-in – out')}</span>}
+          {q.checkIn ? `${date(q.checkIn, { day: 'numeric', month: 'short' })} → ${q.checkOut ? date(q.checkOut, { day: 'numeric', month: 'short' }) : '…'}` : <span className="text-ink/40">{t('الدخول - الخروج', 'Check-in – out')}</span>}
         </div>
         <Pop open={open === 'dates'} onClose={() => setOpen(null)} className="w-[min(92vw,720px)] md:-start-40">
           <DateRange value={{ from: q.checkIn, to: q.checkOut }} onChange={(v) => { setQ({ ...q, checkIn: v.from, checkOut: v.to }); if (v.to) setOpen('guests') }} />
-          {nights > 0 && <div className="mt-3 text-center text-sm text-brand-700">{t(`${nights} ليالٍ`, `${nights} nights`)}</div>}
+          {nights > 0 && <div className="mt-3 text-center text-sm text-brand-700">{nightsText(nights)}</div>}
         </Pop>
       </div>
 
       <div className="hidden h-8 w-px bg-black/10 md:block" />
       <div className={cell} onClick={() => setOpen('guests')}>
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink/50"><Users className="size-3.5" />{t('الضيوف', 'Guests')}</div>
-        <div className="text-sm font-medium">{t(`${q.guests} ضيف`, `${q.guests} guest${q.guests > 1 ? 's' : ''}`)}</div>
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink/50"><Users className="size-3.5" />{t('عدد الأشخاص', 'Guests')}</div>
+        <div className="text-sm font-medium">{t(`${q.guests} شخص`, `${q.guests} guest${q.guests > 1 ? 's' : ''}`)}</div>
         <Pop open={open === 'guests'} onClose={() => setOpen(null)} className="end-0 w-72">
           <div className="flex items-center justify-between" onClick={(e) => e.stopPropagation()}>
-            <span className="font-medium">{t('عدد الضيوف', 'Guests')}</span>
+            <span className="font-medium">{t('عدد الأشخاص', 'Guests')}</span>
             <Counter value={q.guests} min={1} max={60} onChange={(v) => setQ({ ...q, guests: v })} />
           </div>
         </Pop>

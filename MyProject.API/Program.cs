@@ -46,7 +46,24 @@ if (!builder.Environment.IsDevelopment() && builder.Configuration["Jwt:Key"]?.St
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<Notifier>();
 builder.Services.AddScoped<PricingService>();
+builder.Services.AddScoped<ChatGuard>();
+builder.Services.Configure<PaymentOptions>(builder.Configuration.GetSection("Payments"));
+builder.Services.AddHttpClient();
+builder.Services.AddScoped<IPaymentGateway, MoyasarGateway>();
+builder.Services.AddScoped<IPaymentGateway, TamaraGateway>();
+builder.Services.AddScoped<IPaymentGateway, TabbyGateway>();
+builder.Services.AddScoped<IPaymentGateway, DemoGateway>();
+builder.Services.AddScoped<PaymentService>();
+builder.Services.AddHostedService<PaymentSweeper>();
 builder.Services.AddSingleton<IFileStorage, LocalFileStorage>();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<AuditService>();
+builder.Services.AddScoped<PrivateFiles>();
+builder.Services.AddScoped<CancellationService>();
+builder.Services.AddScoped<LedgerService>();
+// Claim evidence can include videos.
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(o => o.MultipartBodyLengthLimit = 220 * 1024 * 1024);
+builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 220 * 1024 * 1024);
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
 {
@@ -64,6 +81,20 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
             if (ctx.Request.Path.StartsWithSegments("/hubs")) ctx.Token = ctx.Request.Query["access_token"];
             return Task.CompletedTask;
         },
+        // A token stays valid for 30 days, so check the account on every request: disabled or deleted accounts are
+        // locked out at once, and a role change applies immediately (the role claim is replaced with the stored one).
+        OnTokenValidated = async ctx =>
+        {
+            var db = ctx.HttpContext.RequestServices.GetRequiredService<AppDb>();
+            var id = ctx.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            var user = Guid.TryParse(id, out var uid)
+                ? await db.Users.AsNoTracking().Where(u => u.Id == uid).Select(u => new { u.IsActive, u.DeletedAt, u.Role }).FirstOrDefaultAsync()
+                : null;
+            if (user == null || !user.IsActive || user.DeletedAt != null) { ctx.Fail("account_disabled"); return; }
+            var identity = (System.Security.Claims.ClaimsIdentity)ctx.Principal!.Identity!;
+            foreach (var c in identity.FindAll(System.Security.Claims.ClaimTypes.Role).ToList()) identity.RemoveClaim(c);
+            identity.AddClaim(new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, user.Role.ToString()));
+        },
     };
 });
 builder.Services.AddAuthorization();
@@ -76,11 +107,20 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDb>();
-    // EnsureCreated keeps the dev loop simple; switch to EF migrations before the first production deploy.
-    await db.Database.EnsureCreatedAsync();
+    // Databases created earlier with EnsureCreated have every InitialCreate table but no migrations history:
+    // mark InitialCreate as applied for them, then apply the newer migrations as usual.
+    await db.Database.ExecuteSqlRawAsync("""
+        CREATE TABLE IF NOT EXISTS "__EFMigrationsHistory" ("MigrationId" varchar(150) PRIMARY KEY, "ProductVersion" varchar(32) NOT NULL);
+        INSERT INTO "__EFMigrationsHistory" SELECT '20261117210111_InitialCreate', '10.0.3'
+        WHERE EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'Users')
+        ON CONFLICT DO NOTHING;
+        """);
+    await db.Database.MigrateAsync();
     // Demo data (listings + demo accounts incl. admin 0500000000) — always in Development, on a server only when SeedDemoData=true.
     // It does nothing if the database already has data.
-    if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("SeedDemoData")) await Seed.Run(db);
+    if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("SeedDemoData")) { await Seed.Run(db); await Seed.DemoMessages(db); }
+    await BookingOps.EnsureSettings(db);
+    await scope.ServiceProvider.GetRequiredService<LedgerService>().Backfill();
 }
 
 if (app.Environment.IsDevelopment()) app.MapOpenApi();
@@ -97,6 +137,13 @@ app.MapGuest();
 app.MapHost();
 app.MapProvider();
 app.MapAdmin();
+app.MapFiles();
+app.MapSupport();
+app.MapVerification();
+app.MapClaims();
+app.MapChatSafety();
+app.MapPayments();
+app.MapAdminOps();
 app.MapHub<NotificationHub>("/hubs/notifications");
 
 // The React app is published into wwwroot. Unknown /api, /hubs and /uploads paths stay 404s;

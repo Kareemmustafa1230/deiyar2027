@@ -23,3 +23,6 @@ MyProject.API/wwwroot/uploads/
 publish/
 publish-win/
 *.zip
+
+# Private uploads (ID documents, permits, claim evidence)
+MyProject.API/App_Data/

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using MyProject.API.Data;
 using MyProject.API.Services;
+using System.Security.Claims;
 
 namespace MyProject.API.Endpoints;
 
@@ -43,43 +44,40 @@ public static class AdminEndpoints
         });
 
         // ---- Users of every app ----
-        g.MapGet("/users", async (UserRole? role, string? q, AppDb db) =>
+        g.MapGet("/users", async (UserRole? role, string? q, VerificationStatus? verification, bool? deleted, AppDb db) =>
         {
-            var u = db.Users.AsQueryable();
+            var u = db.Users.Where(x => (x.DeletedAt != null) == (deleted == true));
+            if (verification is { } v) u = u.Where(x => x.VerificationStatus == v);
             if (role is { } r) u = u.Where(x => x.Role == r);
             if (!string.IsNullOrWhiteSpace(q)) u = u.Where(x => EF.Functions.ILike(x.FullName, $"%{q}%") || x.Phone.Contains(q) || (x.Email != null && x.Email.Contains(q)));
             return await u.OrderByDescending(x => x.CreatedAt).Take(500).Select(x => new
             {
-                x.Id, x.FullName, x.Phone, x.Email, x.Role, x.AvatarUrl, x.IsActive, x.CreatedAt,
+                x.Id, x.FullName, x.Phone, x.Email, x.Role, x.AvatarUrl, x.IsActive, x.CreatedAt, x.VerificationStatus, x.DisabledReason,
                 bookings = db.Bookings.Count(b => b.GuestId == x.Id),
                 properties = db.Properties.Count(p => p.HostId == x.Id),
                 services = db.Services.Count(s => s.ProviderId == x.Id),
             }).ToListAsync();
         });
 
-        g.MapPost("/users", async (CreateUserReq r, AppDb db) =>
+        g.MapPost("/users", async (CreateUserReq r, AppDb db, AuditService audit) =>
         {
             var phone = new string(r.Phone.Where(char.IsDigit).ToArray());
             if (await db.Users.AnyAsync(u => u.Phone == phone)) return Results.Conflict(new { error = "already_registered" });
             var u = new User { FullName = r.FullName, Phone = phone, Email = r.Email, Role = r.Role };
             db.Users.Add(u);
+            audit.Log("user.create", "user", u.Id, $"إنشاء حساب {r.Role}: {r.FullName}");
             await db.SaveChangesAsync();
             return Results.Ok(u.ToDto());
         });
 
-        g.MapPost("/users/{id:guid}/toggle", async (Guid id, AppDb db) =>
-        {
-            var u = await db.Users.FindAsync(id);
-            if (u == null) return Results.NotFound();
-            u.IsActive = !u.IsActive;
-            await db.SaveChangesAsync();
-            return Results.Ok(new { u.IsActive });
-        });
+        // Enable/disable (with a reason), details and deletion: see VerificationEndpoints.
 
-        g.MapPost("/users/{id:guid}/role/{role}", async (Guid id, UserRole role, AppDb db) =>
+        g.MapPost("/users/{id:guid}/role/{role}", async (Guid id, UserRole role, System.Security.Claims.ClaimsPrincipal p, AppDb db, AuditService audit) =>
         {
             var u = await db.Users.FindAsync(id);
-            if (u == null) return Results.NotFound();
+            if (u == null || u.DeletedAt != null) return Results.NotFound();
+            if (id == p.UserId()) return Results.BadRequest(new { error = "cannot_change_self" });
+            audit.Log("user.role", "user", id, $"تغيير الدور: {u.Role} → {role}");
             u.Role = role;
             await db.SaveChangesAsync();
             return Results.Ok();
@@ -93,51 +91,39 @@ public static class AdminEndpoints
             if (!string.IsNullOrWhiteSpace(q)) p = p.Where(x => EF.Functions.ILike(x.Title, $"%{q}%") || x.Code.Contains(q.ToUpper()));
             return await p.OrderByDescending(x => x.CreatedAt).Take(500).Select(x => new
             {
-                card = new { x.Id, x.Code, x.Title, image = x.Images.OrderBy(i => i.Order).Select(i => i.Url).FirstOrDefault(), x.Status, x.IsFeatured, x.LocationGuaranteed, x.PricePerNight, x.Rating, x.CreatedAt },
+                card = new { x.Id, x.Code, x.Title, image = x.Images.OrderBy(i => i.Order).Select(i => i.Url).FirstOrDefault(), x.Status, x.IsFeatured, x.LocationGuaranteed, x.PricePerNight, x.Rating, x.CreatedAt, x.SubmittedAt, x.ReviewReason, images = x.Images.Count, docs = x.Documents.Count },
                 host = new { x.Host!.Id, x.Host.FullName, x.Host.Phone },
                 city = x.City!.NameAr, type = x.Type!.NameAr,
             }).ToListAsync();
         });
 
-        g.MapPost("/properties/{id:guid}/status", async (Guid id, StatusReq r, AppDb db, Notifier notify) =>
-        {
-            var p = await db.Properties.FindAsync(id);
-            if (p == null) return Results.NotFound();
-            p.Status = r.Status;
-            await db.SaveChangesAsync();
-            var msg = r.Status switch
-            {
-                PropertyStatus.Approved => ("تمت الموافقة على عقارك ✅", $"{p.Title} أصبح ظاهراً للزوار الآن"),
-                PropertyStatus.Rejected => ("تم رفض العقار", $"{p.Title}: {r.Reason}"),
-                _ => ("تحديث حالة العقار", p.Title),
-            };
-            await notify.Send(p.HostId, msg.Item1, msg.Item2, "property", "/host/properties");
-            return Results.Ok();
-        });
+        // Review decisions (approve / reject with reason / hide): see AdminOpsEndpoints.
 
-        g.MapPost("/properties/{id:guid}/{flag}", async (Guid id, string flag, AppDb db) =>
+        g.MapPost("/properties/{id:guid}/{flag:regex(^(featured|guarantee)$)}", async (Guid id, string flag, AppDb db, AuditService audit) =>
         {
             var p = await db.Properties.FindAsync(id);
             if (p == null) return Results.NotFound();
             if (flag == "featured") p.IsFeatured = !p.IsFeatured;
             else if (flag == "guarantee") p.LocationGuaranteed = !p.LocationGuaranteed;
             else return Results.BadRequest();
+            audit.Log($"property.{flag}", "property", id, flag == "featured" ? $"مميز: {p.IsFeatured}" : $"ضمان الموقع: {p.LocationGuaranteed}");
             await db.SaveChangesAsync();
             return Results.Ok(new { p.IsFeatured, p.LocationGuaranteed });
         });
 
-        g.MapDelete("/properties/{id:guid}", async (Guid id, AppDb db) =>
+        g.MapDelete("/properties/{id:guid}", async (Guid id, AppDb db, AuditService audit) =>
         {
-            await db.Properties.Where(p => p.Id == id).ExecuteDeleteAsync();
+            var p = await db.Properties.FindAsync(id);
+            if (p == null) return Results.NotFound();
+            // Bookings and the ledger reference the unit: a unit with history is hidden instead of deleted.
+            if (await db.Bookings.AnyAsync(b => b.PropertyId == id)) return Results.Conflict(new { error = "has_bookings" });
+            audit.Log("property.delete", "property", id, $"حذف {p.Code} {p.Title}");
+            db.Properties.Remove(p);
+            await db.SaveChangesAsync();
             return Results.Ok();
         });
 
-        g.MapGet("/bookings", async (BookingStatus? status, AppDb db) =>
-        {
-            var b = db.Bookings.AsQueryable();
-            if (status is { } s) b = b.Where(x => x.Status == s);
-            return (await b.WithDetails().OrderByDescending(x => x.CreatedAt).Take(300).ToListAsync()).Select(GuestEndpoints.BookingView);
-        });
+        // Bookings: see AdminOpsEndpoints.
 
         // ---- Services marketplace ----
         g.MapGet("/services", async (AppDb db) =>
@@ -147,11 +133,12 @@ public static class AdminEndpoints
                 bookings = db.ServiceBookings.Count(b => b.ServiceId == s.Id),
             }).ToListAsync());
 
-        g.MapPost("/services/{id:guid}/toggle", async (Guid id, AppDb db) =>
+        g.MapPost("/services/{id:guid}/toggle", async (Guid id, AppDb db, AuditService audit) =>
         {
             var s = await db.Services.FindAsync(id);
             if (s == null) return Results.NotFound();
             s.IsActive = !s.IsActive;
+            audit.Log("service.toggle", "service", id, $"{s.Title}: {(s.IsActive ? "تفعيل" : "إيقاف")}");
             await db.SaveChangesAsync();
             return Results.Ok(new { s.IsActive });
         });
@@ -197,45 +184,28 @@ public static class AdminEndpoints
         g.MapPut("/offers/{id:int}", async (int id, OfferReq r, AppDb db) => { var o = (await db.Offers.FindAsync(id))!; FillOffer(o, r); await db.SaveChangesAsync(); return o; });
 
         // ---- Notifications ----
-        g.MapPost("/notifications", async (BroadcastReq r, AppDb db, Notifier notify) =>
+        g.MapPost("/notifications", async (BroadcastReq r, AppDb db, Notifier notify, AuditService audit) =>
         {
+            audit.Log("notification.broadcast", "notification", r.Role?.ToString() ?? "all", r.Title);
             var ids = await db.Users.Where(u => u.IsActive && (r.Role == null || u.Role == r.Role)).Select(u => u.Id).ToListAsync();
             foreach (var id in ids) await notify.Send(id, r.Title, r.Body, "promo");
             return Results.Ok(new { sent = ids.Count });
         });
 
-        // ---- Support tickets ----
-        g.MapGet("/tickets", async (AppDb db) =>
-            await db.Tickets.OrderBy(t => t.Status).ThenByDescending(t => t.CreatedAt).Select(t => new
-            {
-                t.Id, t.Subject, t.Message, t.Reply, t.Status, t.CreatedAt, user = new { t.User!.Id, t.User.FullName, t.User.Phone, t.User.Role },
-            }).ToListAsync());
-
-        g.MapPost("/tickets/{id:int}/reply", async (int id, ReplyReq r, AppDb db, Notifier notify) =>
-        {
-            var t = await db.Tickets.FindAsync(id);
-            if (t == null) return Results.NotFound();
-            t.Reply = r.Reply; t.Status = TicketStatus.Answered;
-            await db.SaveChangesAsync();
-            await notify.Send(t.UserId, "رد على تذكرة الدعم", t.Subject, "support", "/support");
-            return Results.Ok();
-        });
-
-        g.MapPost("/tickets/{id:int}/close", async (int id, AppDb db) =>
-        {
-            await db.Tickets.Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TicketStatus.Closed));
-            return Results.Ok();
-        });
+        // Support tickets: see SupportEndpoints.
 
         // ---- Platform settings (fees, ranges, site texts) ----
         g.MapGet("/settings", async (AppDb db) => await db.Settings.OrderBy(s => s.Key).ToListAsync());
-        g.MapPut("/settings", async (Dictionary<string, string> values, AppDb db) =>
+        g.MapPut("/settings", async (Dictionary<string, string> values, AppDb db, AuditService audit) =>
         {
+            var changed = new Dictionary<string, string>();
             foreach (var (k, v) in values)
             {
                 var s = await db.Settings.FindAsync(k);
-                if (s == null) db.Settings.Add(new Setting { Key = k, Value = v }); else s.Value = v;
+                if (s == null) { db.Settings.Add(new Setting { Key = k, Value = v }); changed[k] = $"→ {v}"; }
+                else if (s.Value != v) { changed[k] = $"{s.Value} → {v}"; s.Value = v; }
             }
+            if (changed.Count > 0) audit.Log("settings.update", "settings", "platform", string.Join(" · ", changed.Select(c => $"{c.Key}: {c.Value}")), changed);
             await db.SaveChangesAsync();
             return Results.Ok();
         });

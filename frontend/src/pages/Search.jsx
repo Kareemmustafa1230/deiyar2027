@@ -9,6 +9,7 @@ import { Counter, Empty, Icon } from '../components/ui'
 import { api, qs } from '../lib/api'
 import { useMeta } from '../lib/store'
 import { useLang, directions } from '../lib/i18n'
+import Select from '../components/Select'
 
 const csv = (s) => (s ? String(s).split(',').filter(Boolean) : [])
 
@@ -63,14 +64,14 @@ function Filters({ f, set, meta, onClose }) {
   return (
     <div>
       <div className="flex items-center justify-between pb-2">
-        <h3 className="text-lg font-semibold">{t('تصفية النتائج', 'Filters')}</h3>
+        <h3 className="text-lg font-semibold">{t('فلتر النتائج', 'Filters')}</h3>
         <div className="flex gap-1">
           <button className="btn-ghost btn-sm" onClick={() => set(null)}><RotateCcw className="size-4" />{t('مسح', 'Reset')}</button>
           {onClose && <button className="btn-ghost btn-sm" onClick={onClose}><X className="size-4" /></button>}
         </div>
       </div>
 
-      <Group title={t('تصفية سريعة', 'Quick filters')}>
+      <Group title={t('فلتر سريع', 'Quick filters')}>
         <div className="flex flex-wrap gap-2">
           {[['offers', t('العروض والخصومات', 'Deals'), 'percent'], ['freeCancel', t('إلغاء مجاني', 'Free cancellation'), 'badge-check'], ['noDeposit', t('بدون تأمين', 'No deposit'), 'wallet']].map(([k, l, i]) => (
             <button key={k} className={`chip ${f[k] ? 'chip-on' : ''}`} onClick={() => set({ [k]: f[k] ? '' : 'true' })}><Icon name={i} className="size-4" />{l}</button>
@@ -78,7 +79,7 @@ function Filters({ f, set, meta, onClose }) {
         </div>
       </Group>
 
-      <Group title={t('السعر لليلة', 'Price per night')}>
+      <Group title={t('سعر الليلة', 'Price per night')}>
         <div className="grid grid-cols-2 gap-2">
           <input className="input" type="number" placeholder={`${t('من', 'Min')} ${meta?.priceRange?.min ?? ''}`} value={f.minPrice || ''} onChange={(e) => set({ minPrice: e.target.value })} />
           <input className="input" type="number" placeholder={`${t('إلى', 'Max')} ${meta?.priceRange?.max ?? ''}`} value={f.maxPrice || ''} onChange={(e) => set({ maxPrice: e.target.value })} />
@@ -89,10 +90,10 @@ function Filters({ f, set, meta, onClose }) {
 
       <Group title={t('التقييم', 'Rating')}>
         <Chips multi={false} value={f.minRating} onChange={(v) => set({ minRating: v })}
-          options={[[9, t('ممتاز 9+', 'Excellent 9+')], [8, t('جيد جداً 8+', 'Very good 8+')], [7, t('جيد 7+', 'Good 7+')], [6, t('مرضي 6+', 'Fair 6+')]].map(([id, label]) => ({ id, label }))} />
+          options={[[9, t('ممتاز 9+', 'Excellent 9+')], [8, t('رائع 8+', 'Very good 8+')], [7, t('جيد جدًا 7+', 'Good 7+')], [6, t('مقبول 6+', 'Fair 6+')]].map(([id, label]) => ({ id, label }))} />
       </Group>
 
-      <Group title={t('نوع العقار', 'Property type')}>
+      <Group title={t('نوع المكان', 'Property type')}>
         <Chips options={meta?.types || []} value={f.typeIds} onChange={(v) => set({ typeIds: v })} />
       </Group>
 
@@ -102,12 +103,12 @@ function Filters({ f, set, meta, onClose }) {
         </Group>
       )}
 
-      <Group title={t('السعة', 'Capacity')}>
+      <Group title={t('السعة (عدد الأشخاص)', 'Capacity')}>
         <Chips multi={false} options={lk.Capacity || []} value={f.capacityId} onChange={(v) => set({ capacityId: v })} />
       </Group>
 
       <Group title={t('غرف النوم والأسرّة', 'Bedrooms & beds')}>
-        {[['rooms', t('غرف النوم', 'Bedrooms')], ['masterRooms', t('غرف ماستر', 'Master rooms')], ['beds', t('عدد الأسرّة', 'Beds')], ['bathrooms', t('دورات المياه', 'Bathrooms')]].map(([k, l]) => (
+        {[['rooms', t('غرف النوم', 'Bedrooms')], ['masterRooms', t('غرف ماستر', 'Master rooms')], ['beds', t('عدد الأسرّة', 'Beds')], ['bathrooms', t('أنواع الحمامات', 'Bathrooms')]].map(([k, l]) => (
           <div key={k} className="flex items-center justify-between py-1.5">
             <span className="text-sm">{l}</span>
             <Counter value={+f[k] || 0} onChange={(v) => set({ [k]: v || '' })} max={20} />
@@ -122,17 +123,17 @@ function Filters({ f, set, meta, onClose }) {
         </div>
       </Group>
 
-      <Group title={t('اختياراتنا', 'Our picks')} defaultOpen={false}><Chips options={lk.Classification || []} value={cls} onChange={setCls} /></Group>
+      <Group title={t('اختياراتنا لك', 'Our picks')} defaultOpen={false}><Chips options={lk.Classification || []} value={cls} onChange={setCls} /></Group>
       <Group title={t('الفئة', 'Suitable for')} defaultOpen={false}><Chips options={lk.Category || []} value={cat} onChange={setCat} /></Group>
       <Group title={t('نوع المسبح', 'Pool type')} defaultOpen={false}><Chips options={lk.PoolType || []} value={pool} onChange={setPool} /></Group>
-      <Group title={t('المزايا والمرفقات', 'Amenities')} defaultOpen={false}><Chips options={lk.Amenity || []} value={amen} onChange={setAmen} /></Group>
-      <Group title={t('الحمامات', 'Bathrooms')} defaultOpen={false}><Chips options={lk.BathType || []} value={bath} onChange={setBath} /></Group>
-      <Group title={t('مرافق المطبخ', 'Kitchen')} defaultOpen={false}><Chips options={lk.Kitchen || []} value={kit} onChange={setKit} /></Group>
+      <Group title={t('المزايا المتوفرة', 'Amenities')} defaultOpen={false}><Chips options={lk.Amenity || []} value={amen} onChange={setAmen} /></Group>
+      <Group title={t('أنواع الحمامات', 'Bathrooms')} defaultOpen={false}><Chips options={lk.BathType || []} value={bath} onChange={setBath} /></Group>
+      <Group title={t('تجهيزات المطبخ', 'Kitchen')} defaultOpen={false}><Chips options={lk.Kitchen || []} value={kit} onChange={setKit} /></Group>
 
-      <Group title={t('بحث متقدم', 'Advanced')} defaultOpen={false}>
-        <label className="label">{t('اسم العقار أو الرمز', 'Name or code')}</label>
+      <Group title={t('بحث تفصيلي', 'Advanced')} defaultOpen={false}>
+        <label className="label">{t('اسم المكان أو رقمه', 'Name or code')}</label>
         <input className="input" placeholder="DY10231" value={f.q || ''} onChange={(e) => set({ q: e.target.value })} />
-        <label className="label mt-3">{t('اتجاه العقار', 'Facing')}</label>
+        <label className="label mt-3">{t('اتجاه المكان', 'Facing')}</label>
         <Chips options={directions.map(([a, e], i) => ({ id: i, label: t(a, e) }))} value={f.directions} onChange={(v) => set({ directions: v })} />
       </Group>
     </div>
@@ -184,13 +185,13 @@ export default function Search() {
             <button key={k} className={`chip ${f[k] ? 'chip-on' : ''}`} onClick={() => set({ [k]: f[k] ? '' : 'true' })}>{l}</button>
           ))}
           <div className="ms-auto flex items-center gap-2">
-            <select className="input !w-auto !rounded-full !py-2 text-sm" value={f.sort || 'recommended'} onChange={(e) => set({ sort: e.target.value })}>
-              <option value="recommended">{t('الأكثر ملاءمة', 'Recommended')}</option>
-              <option value="rating">{t('الأعلى تقييماً', 'Top rated')}</option>
-              <option value="priceAsc">{t('السعر: من الأقل', 'Price: low to high')}</option>
-              <option value="priceDesc">{t('السعر: من الأعلى', 'Price: high to low')}</option>
-              <option value="newest">{t('الأحدث', 'Newest')}</option>
-            </select>
+            <Select className="input !w-auto !rounded-full !py-2 text-sm" value={f.sort || 'recommended'} onChange={(e) => set({ sort: e.target.value })}>
+              <option value="recommended">{t('الأنسب لك', 'Recommended')}</option>
+              <option value="rating">{t('الأعلى تقييمًا', 'Top rated')}</option>
+              <option value="priceAsc">{t('السعر: من الأقل إلى الأعلى', 'Price: low to high')}</option>
+              <option value="priceDesc">{t('السعر: من الأعلى إلى الأقل', 'Price: high to low')}</option>
+              <option value="newest">{t('الأحدث أولًا', 'Newest')}</option>
+            </Select>
             <div className="hidden rounded-full bg-white p-1 shadow-sm md:flex">
               {[['list', List], ['split', MapIcon]].map(([k, I]) => (
                 <button key={k} onClick={() => setView(k)} className={`rounded-full p-2 ${view === k ? 'bg-ink text-white' : 'text-ink/50'}`}><I className="size-4" /></button>
@@ -210,13 +211,13 @@ export default function Search() {
         <div className="min-w-0 flex-1">
           <div className="mb-4 flex items-center justify-between">
             <h1 className="text-xl font-semibold">
-              {loading ? t('جاري البحث…', 'Searching…') : t(`${num(data?.total)} عقار متاح`, `${num(data?.total)} stays available`)}
+              {loading ? t('جارٍ البحث…', 'Searching…') : t(`${num(data?.total)} مكان متاح`, `${num(data?.total)} stays available`)}
               {cityName && <span className="text-ink/50"> · {t(cityName.nameAr, cityName.nameEn)}</span>}
             </h1>
-            {f.bbox && <button className="chip" onClick={() => set({ bbox: '' })}><X className="size-4" />{t('إلغاء تحديد الخريطة', 'Clear map area')}</button>}
+            {f.bbox && <button className="chip" onClick={() => set({ bbox: '' })}><X className="size-4" />{t('إزالة تحديد الخريطة', 'Clear map area')}</button>}
           </div>
           {!loading && data?.items?.length === 0 ? (
-            <Empty title={t('لا توجد نتائج مطابقة', 'No matching stays')} text={t('جرّب تعديل الفلاتر أو تغيير التواريخ', 'Try adjusting filters or dates')}
+            <Empty title={t('لم نعثر على نتائج مطابقة لبحثك', 'No matching stays')} text={t('جرّب تغيير الفلاتر أو التواريخ', 'Try adjusting filters or dates')}
               action={<button className="btn-primary" onClick={() => set(null)}>{t('مسح الفلاتر', 'Clear filters')}</button>} />
           ) : (
             <div className={`grid gap-x-5 gap-y-8 sm:grid-cols-2 ${view === 'split' ? 'xl:grid-cols-2 2xl:grid-cols-3' : 'xl:grid-cols-3 2xl:grid-cols-4'}`}>

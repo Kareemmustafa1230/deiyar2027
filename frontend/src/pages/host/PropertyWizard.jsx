@@ -5,15 +5,25 @@ import { ArrowLeft, ArrowRight, Check, ImagePlus, Link2, Trash2, Star } from 'lu
 import { PickMap } from '../../components/MapView'
 import { Counter, Icon, Img, PageLoader, Spinner } from '../../components/ui'
 import { api } from '../../lib/api'
+import { FileUpload, errorText } from '../../components/kit'
 import { useMeta, useToast } from '../../lib/store'
 import { useLang, directions, directionKeys } from '../../lib/i18n'
+import Select from '../../components/Select'
 
 const blank = {
   title: '', description: '', cityId: '', districtId: '', address: '', lat: null, lng: null, typeId: '', direction: 'North',
   area: 100, rooms: 1, masterRooms: 0, singleBeds: 0, doubleBeds: 1, bathrooms: 1, pools: 0, capacity: 4,
   pricePerNight: 500, discountPercent: 0, deposit: null, freeCancellation: true,
-  cancellationPolicy: 'إلغاء مجاني حتى 48 ساعة قبل موعد الوصول، بعد ذلك يُسترد مبلغ التأمين فقط.',
+  cancellationPolicy: 'إلغاء مجاني حتى 48 ساعة قبل الدخول، وبعدها يُسترد التأمين فقط.',
   checkInTime: '16:00', checkOutTime: '12:00', videoUrl: '', images: [], lookupIds: [],
+  permitNumber: '', cancellationPolicyId: null,
+}
+
+/** One-line summary of a policy's rules, e.g. "≥ 48h: 100% · ≥ 0h: 50%". */
+export function policySummary(p, t) {
+  const g = p.rules.filter((r) => r.cancelledBy === 'Guest')
+  if (!g.length) return t('لا توجد قواعد لإلغاء الضيف', 'No guest rules')
+  return g.map((r) => t(`قبل ${r.minHoursBeforeCheckIn} ساعة: يُسترد ${r.refundPercent}%`, `≥${r.minHoursBeforeCheckIn}h: ${r.refundPercent}% refund`)).join(' · ')
 }
 
 export default function PropertyWizard() {
@@ -29,21 +39,33 @@ export default function PropertyWizard() {
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [urlInput, setUrlInput] = useState('')
+  const [req, setReq] = useState(null)
+  const [permits, setPermits] = useState([])
+  const [otherDocs, setOtherDocs] = useState([])
+  const [status, setStatus] = useState(null)
 
+  useEffect(() => { api.get('/api/host/requirements').then(setReq).catch(() => setReq({ minImages: 1, permitRequired: true, policies: [] })) }, [])
   useEffect(() => {
     if (!id) return
-    api.get(`/api/host/properties/${id}`).then((p) => { setF({ ...blank, ...p, videoUrl: p.videoUrl || '' }); setCode(p.code); setLoading(false) })
+    api.get(`/api/host/properties/${id}`).then((p) => {
+      setF({ ...blank, ...p, videoUrl: p.videoUrl || '', permitNumber: p.permitNumber || '' })
+      setPermits(p.documents.filter((d) => d.kind === 'Permit').map((d) => d.file))
+      setOtherDocs(p.documents.filter((d) => d.kind !== 'Permit').map((d) => ({ ...d.file, kind: d.kind })))
+      setStatus({ status: p.status, reason: p.reviewReason })
+      setCode(p.code); setLoading(false)
+    })
   }, [id])
 
-  if (loading || !meta) return <PageLoader />
+  if (loading || !meta || !req) return <PageLoader />
   const set = (patch) => setF((x) => ({ ...x, ...patch }))
   const city = meta.cities.find((c) => c.id == f.cityId)
   const lk = meta.lookups
   const toggleLookup = (lid) => set({ lookupIds: f.lookupIds.includes(lid) ? f.lookupIds.filter((x) => x !== lid) : [...f.lookupIds, lid] })
 
   const steps = [
-    t('تعريف العقار', 'Basics'), t('المواصفات', 'Specs'), t('الفئة والمساحة', 'Category & size'), t('الغرف والحمامات', 'Rooms & baths'),
-    t('التكلفة والتأمين', 'Price & deposit'), t('الوسائط والوصف', 'Media & description'), t('المزايا والتجهيزات', 'Amenities'),
+    t('عن المكان', 'Basics'), t('المواصفات', 'Specs'), t('الفئة والمساحة', 'Category & size'), t('الغرف والحمامات', 'Rooms & baths'),
+    t('السعر والتأمين', 'Price & deposit'), t('الصور والوصف', 'Media & description'), t('التجهيزات المتوفرة', 'Amenities'),
+    t('التصريح والمستندات', 'Permit & documents'),
   ]
   const valid = [
     f.title.trim() && f.cityId && f.districtId && f.address.trim(),
@@ -51,8 +73,9 @@ export default function PropertyWizard() {
     f.area > 0 && f.capacity > 0,
     true,
     f.pricePerNight > 0,
-    f.images.length > 0 && f.description.trim() && f.lat,
+    f.images.length >= Math.max(1, req.minImages) && f.description.trim() && f.lat,
     true,
+    !req.permitRequired || permits.length > 0,
   ]
 
   const upload = async (files) => {
@@ -62,14 +85,22 @@ export default function PropertyWizard() {
 
   const submit = async () => {
     setBusy(true)
-    const body = { ...f, cityId: +f.cityId, districtId: +f.districtId, typeId: +f.typeId, deposit: f.deposit ? +f.deposit : null, videoUrl: f.videoUrl || null }
+    const policy = req.policies.find((p) => p.id == f.cancellationPolicyId)
+    const body = {
+      ...f, cityId: +f.cityId, districtId: +f.districtId, typeId: +f.typeId, deposit: f.deposit ? +f.deposit : null, videoUrl: f.videoUrl || null,
+      cancellationPolicyId: f.cancellationPolicyId ? +f.cancellationPolicyId : null,
+      // "Free cancellation" badge in search = the chosen policy refunds the guest in full on its earliest rule.
+      freeCancellation: !!policy?.rules.some((r) => r.cancelledBy === 'Guest' && r.refundPercent >= 100),
+      cancellationPolicy: policy ? `${policy.nameAr}: ${policySummary(policy, (a) => a)}` : f.cancellationPolicy,
+      documents: [...permits.map((d) => ({ kind: 'Permit', fileId: d.id })), ...otherDocs.map((d) => ({ kind: d.kind || 'Other', fileId: d.id }))],
+    }
     try {
       if (id) await api.put(`/api/host/properties/${id}`, body)
       else await api.post('/api/host/properties', body)
-      toast(id ? t('تم حفظ التعديلات', 'Changes saved') : t('تم إرسال العقار للمراجعة ✨', 'Submitted for review ✨'))
+      toast(id ? t('تم حفظ التعديلات. إذا غيّرت الصور أو المستندات أو الموقع فستعود الوحدة إلى المراجعة.', 'Saved. Changing photos, documents or location sends the unit back to review.') : t('تم إرسال وحدتك للمراجعة ✨', 'Submitted for review ✨'))
       nav('/host/properties')
-    } catch {
-      toast(t('تعذر الحفظ، تحقق من البيانات', 'Could not save, check the form'), 'error')
+    } catch (e) {
+      toast(errorText(e, t), 'error')
     } finally { setBusy(false) }
   }
 
@@ -88,28 +119,28 @@ export default function PropertyWizard() {
   const body = [
     <div className="grid gap-4 md:grid-cols-2" key="0">
       <div className="md:col-span-2">
-        <label className="label">{t('الرمز الفريد للعقار', 'Unique code')}</label>
-        <input className="input bg-black/5" disabled value={code || t('يُنشأ تلقائياً عند الحفظ', 'Generated on save')} />
+        <label className="label">{t('رقم المكان', 'Unique code')}</label>
+        <input className="input bg-black/5" disabled value={code || t('يظهر تلقائيًا بعد الحفظ', 'Generated on save')} />
       </div>
-      <div className="md:col-span-2"><label className="label">{t('اسم العقار', 'Property name')}</label><input className="input" value={f.title} onChange={(e) => set({ title: e.target.value })} placeholder={t('مثال: شاليه اللؤلؤة', 'e.g. Pearl Chalet')} /></div>
+      <div className="md:col-span-2"><label className="label">{t('اسم المكان', 'Property name')}</label><input className="input" value={f.title} onChange={(e) => set({ title: e.target.value })} placeholder={t('مثلاً: شاليه اللؤلؤة', 'e.g. Pearl Chalet')} /></div>
       <div>
         <label className="label">{t('المدينة', 'City')}</label>
-        <select className="input" value={f.cityId} onChange={(e) => set({ cityId: e.target.value, districtId: '' })}>
+        <Select className="input" value={f.cityId} onChange={(e) => set({ cityId: e.target.value, districtId: '' })}>
           <option value="">{t('اختر المدينة', 'Select city')}</option>{meta.cities.map((c) => <option key={c.id} value={c.id}>{n(c)}</option>)}
-        </select>
+        </Select>
       </div>
       <div>
         <label className="label">{t('الحي', 'District')}</label>
-        <select className="input" value={f.districtId} disabled={!city} onChange={(e) => set({ districtId: e.target.value })}>
+        <Select className="input" value={f.districtId} disabled={!city} onChange={(e) => set({ districtId: e.target.value })}>
           <option value="">{t('اختر الحي', 'Select district')}</option>{city?.districts.map((d) => <option key={d.id} value={d.id}>{n(d)}</option>)}
-        </select>
+        </Select>
       </div>
-      <div className="md:col-span-2"><label className="label">{t('العنوان التفصيلي', 'Full address')}</label><input className="input" value={f.address} onChange={(e) => set({ address: e.target.value })} /></div>
+      <div className="md:col-span-2"><label className="label">{t('العنوان بالتفصيل', 'Full address')}</label><input className="input" value={f.address} onChange={(e) => set({ address: e.target.value })} /></div>
     </div>,
 
     <div key="1" className="space-y-6">
       <div>
-        <label className="label">{t('نوع العقار', 'Property type')}</label>
+        <label className="label">{t('نوع المكان', 'Property type')}</label>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {meta.types.map((x) => (
             <button key={x.id} type="button" onClick={() => set({ typeId: x.id })}
@@ -120,7 +151,7 @@ export default function PropertyWizard() {
         </div>
       </div>
       <div>
-        <label className="label">{t('اتجاه العقار', 'Facing')}</label>
+        <label className="label">{t('اتجاه المكان', 'Facing')}</label>
         <div className="flex flex-wrap gap-2">
           {directionKeys.map((k, i) => <button key={k} type="button" className={`chip ${f.direction === k ? 'chip-on' : ''}`} onClick={() => set({ direction: k })}>{t(...directions[i])}</button>)}
         </div>
@@ -128,8 +159,8 @@ export default function PropertyWizard() {
     </div>,
 
     <div key="2" className="space-y-6">
-      <div><label className="label">{t('فئة العقار (يمكن اختيار أكثر من فئة)', 'Suitable for (multi-select)')}</label><div className="flex flex-wrap gap-2">{lk.Category?.map((l) => chip(l))}</div></div>
-      <div><label className="label">{t('تصنيف العقار', 'Style')}</label><div className="flex flex-wrap gap-2">{lk.Classification?.map((l) => chip(l))}</div></div>
+      <div><label className="label">{t('فئة المكان (يمكن اختيار أكثر من فئة)', 'Suitable for (multi-select)')}</label><div className="flex flex-wrap gap-2">{lk.Category?.map((l) => chip(l))}</div></div>
+      <div><label className="label">{t('تصنيف المكان', 'Style')}</label><div className="flex flex-wrap gap-2">{lk.Classification?.map((l) => chip(l))}</div></div>
       <div className="grid gap-4 md:grid-cols-2">
         <div><label className="label">{t('المساحة (م²)', 'Area (m²)')}</label><input type="number" className="input" value={f.area} onChange={(e) => set({ area: +e.target.value })} /></div>
         <div><label className="label">{t('السعة (عدد الأشخاص)', 'Capacity (guests)')}</label><input type="number" className="input" value={f.capacity} onChange={(e) => set({ capacity: +e.target.value })} /></div>
@@ -141,7 +172,7 @@ export default function PropertyWizard() {
       {num('masterRooms', t('غرف ماستر', 'Master rooms'))}
       {num('singleBeds', t('أسرّة مفردة', 'Single beds'))}
       {num('doubleBeds', t('أسرّة مزدوجة', 'Double beds'))}
-      {num('bathrooms', t('دورات المياه', 'Bathrooms'))}
+      {num('bathrooms', t('الحمامات', 'Bathrooms'))}
     </div>,
 
     <div key="4" className="grid gap-4 md:grid-cols-2">
@@ -149,18 +180,24 @@ export default function PropertyWizard() {
       <div><label className="label">{t('نسبة الخصم %', 'Discount %')}</label><input type="number" min={0} max={90} className="input" value={f.discountPercent} onChange={(e) => set({ discountPercent: +e.target.value })} /></div>
       <div className="md:col-span-2 rounded-2xl border border-black/5 bg-white p-4">
         <label className="flex items-center justify-between gap-3 font-medium">
-          {t('يتطلب مبلغ تأمين', 'Requires a security deposit')}
+          {t('هل تريد إضافة مبلغ تأمين؟', 'Requires a security deposit')}
           <input type="checkbox" className="size-5 accent-brand-600" checked={f.deposit != null} onChange={(e) => set({ deposit: e.target.checked ? 500 : null })} />
         </label>
-        {f.deposit != null && <input type="number" className="input mt-3" value={f.deposit} onChange={(e) => set({ deposit: e.target.value })} placeholder={t('قيمة التأمين', 'Deposit amount')} />}
+        {f.deposit != null && <input type="number" className="input mt-3" value={f.deposit} onChange={(e) => set({ deposit: e.target.value })} placeholder={t('مبلغ التأمين', 'Deposit amount')} />}
       </div>
       <div className="md:col-span-2">
-        <label className="label">{t('سياسة الحجز والإلغاء', 'Booking & cancellation')}</label>
-        <div className="mb-3 flex flex-wrap gap-2">
-          <button type="button" className={`chip ${f.freeCancellation ? 'chip-on' : ''}`} onClick={() => set({ freeCancellation: !f.freeCancellation })}>{t('إلغاء الحجز مجاني', 'Free cancellation')}</button>
-          {lk.Policy?.filter((l) => l.nameEn !== 'Free cancellation').map((l) => chip(l))}
-        </div>
-        <textarea className="input min-h-20" value={f.cancellationPolicy} onChange={(e) => set({ cancellationPolicy: e.target.value })} />
+        <label className="label">{t('سياسة الإلغاء (تحددها إدارة ديار)', 'Cancellation policy (set by the platform)')}</label>
+        {req.policies.length === 0 ? <p className="rounded-2xl bg-black/5 p-3 text-sm text-ink/60">{t('لا توجد سياسات إلغاء معتمدة حتى الآن، وستُطبَّق قواعد المنصة الافتراضية.', 'No policies yet; the platform defaults apply.')}</p> : (
+          <div className="grid gap-2">
+            {req.policies.map((p) => (
+              <label key={p.id} className={`flex cursor-pointer gap-3 rounded-2xl border p-3 text-sm ${f.cancellationPolicyId == p.id || (!f.cancellationPolicyId && p.isDefault) ? 'border-brand-500 bg-brand-50' : 'border-black/10 bg-white'}`}>
+                <input type="radio" name="policy" checked={f.cancellationPolicyId == p.id || (!f.cancellationPolicyId && p.isDefault)} onChange={() => set({ cancellationPolicyId: p.id })} />
+                <span><b>{n(p)}</b>{p.isDefault && <span className="ms-2 text-xs text-brand-700">{t('الافتراضية', 'Default')}</span>}<div className="text-xs text-ink/55">{policySummary(p, t)}</div>{p.description && <div className="text-xs text-ink/45">{p.description}</div>}</span>
+              </label>
+            ))}
+          </div>
+        )}
+        <div className="mt-3 flex flex-wrap gap-2">{lk.Policy?.filter((l) => l.nameEn !== 'Free cancellation').map((l) => chip(l))}</div>
       </div>
       <div><label className="label">{t('وقت الدخول', 'Check-in time')}</label><input type="time" className="input" value={f.checkInTime} onChange={(e) => set({ checkInTime: e.target.value })} /></div>
       <div><label className="label">{t('وقت الخروج', 'Check-out time')}</label><input type="time" className="input" value={f.checkOutTime} onChange={(e) => set({ checkOutTime: e.target.value })} /></div>
@@ -168,7 +205,7 @@ export default function PropertyWizard() {
 
     <div key="5" className="space-y-6">
       <div>
-        <label className="label">{t('صور العقار (الأولى هي صورة الغلاف)', 'Photos (first one is the cover)')}</label>
+        <label className="label">{t('صور المكان (أول صورة هي الغلاف)', 'Photos (first one is the cover)')} — {t(`الحد الأدنى ${req.minImages}`, `minimum ${req.minImages}`)}</label>
         <div className="grid grid-cols-3 gap-3 md:grid-cols-5">
           {f.images.map((src, i) => (
             <div key={src + i} className="group relative aspect-square overflow-hidden rounded-2xl">
@@ -181,7 +218,7 @@ export default function PropertyWizard() {
             </div>
           ))}
           <label className="grid aspect-square cursor-pointer place-items-center rounded-2xl border-2 border-dashed border-brand-200 bg-brand-50/50 text-brand-600 transition hover:bg-brand-50">
-            {uploading ? <Spinner /> : <div className="text-center text-xs"><ImagePlus className="mx-auto mb-1 size-6" />{t('رفع صور/فيديو', 'Upload')}</div>}
+            {uploading ? <Spinner /> : <div className="text-center text-xs"><ImagePlus className="mx-auto mb-1 size-6" />{t('ارفع صور/فيديو', 'Upload')}</div>}
             <input type="file" multiple accept="image/*,video/*" className="hidden" onChange={(e) => upload(e.target.files)} />
           </label>
         </div>
@@ -190,10 +227,10 @@ export default function PropertyWizard() {
           <button type="button" className="btn-ghost" disabled={!urlInput} onClick={() => { set({ images: [...f.images, urlInput] }); setUrlInput('') }}><Link2 className="size-4" />{t('إضافة رابط', 'Add URL')}</button>
         </div>
       </div>
-      <div><label className="label">{t('رابط فيديو خارجي (يوتيوب)', 'External video (YouTube)')}</label><input className="input" dir="ltr" value={f.videoUrl} onChange={(e) => set({ videoUrl: e.target.value })} /></div>
-      <div><label className="label">{t('وصف العقار', 'Description')}</label><textarea className="input min-h-36" value={f.description} onChange={(e) => set({ description: e.target.value })} /></div>
+      <div><label className="label">{t('رابط فيديو (يوتيوب)', 'External video (YouTube)')}</label><input className="input" dir="ltr" value={f.videoUrl} onChange={(e) => set({ videoUrl: e.target.value })} /></div>
+      <div><label className="label">{t('وصف المكان', 'Description')}</label><textarea className="input min-h-36" value={f.description} onChange={(e) => set({ description: e.target.value })} /></div>
       <div>
-        <label className="label">{t('حدد موقع العقار على الخريطة (اضغط على الخريطة)', 'Pin the location (click on the map)')}</label>
+        <label className="label">{t('حدد موقع المكان على الخريطة (اضغط عليها)', 'Pin the location (click on the map)')}</label>
         <div className="h-80 overflow-hidden rounded-3xl"><PickMap value={f.lat ? { lat: f.lat, lng: f.lng } : null} onChange={(v) => set(v)} className="h-full w-full" /></div>
         {f.lat && <p className="mt-2 text-xs text-ink/50" dir="ltr">{f.lat}, {f.lng}</p>}
       </div>
@@ -203,19 +240,29 @@ export default function PropertyWizard() {
       {num('pools', t('عدد المسابح', 'Pools'), 10)}
       <div><label className="label">{t('نوع المسبح', 'Pool type')}</label><div className="flex flex-wrap gap-2">{lk.PoolType?.map((l) => chip(l))}</div></div>
       <div><label className="label">{t('أنواع الحمامات', 'Bathroom features')}</label><div className="flex flex-wrap gap-2">{lk.BathType?.map((l) => chip(l))}</div></div>
-      <div><label className="label">{t('المزايا والمرفقات', 'Amenities')}</label><div className="flex flex-wrap gap-2">{lk.Amenity?.map((l) => chip(l))}</div></div>
-      <div><label className="label">{t('مرافق المطبخ', 'Kitchen')}</label><div className="flex flex-wrap gap-2">{lk.Kitchen?.map((l) => chip(l))}</div></div>
+      <div><label className="label">{t('المزايا المتوفرة', 'Amenities')}</label><div className="flex flex-wrap gap-2">{lk.Amenity?.map((l) => chip(l))}</div></div>
+      <div><label className="label">{t('تجهيزات المطبخ', 'Kitchen')}</label><div className="flex flex-wrap gap-2">{lk.Kitchen?.map((l) => chip(l))}</div></div>
+    </div>,
+
+    <div key="7" className="space-y-6">
+      <p className="rounded-2xl bg-brand-50 p-3 text-sm text-brand-800">{t('لا تُنشر الوحدة إلا بعد مراجعة الإدارة للتصريح والمستندات والصور. مستنداتك خاصة ولا يطّلع عليها إلا فريق المراجعة.', 'The unit goes live only after the team reviews the permit, documents and photos. Documents are private.')}</p>
+      <div><label className="label">{t('رقم التصريح', 'Permit number')}</label><input className="input" dir="ltr" value={f.permitNumber} onChange={(e) => set({ permitNumber: e.target.value })} /></div>
+      <div><label className="label">{t('صورة تصريح الوحدة', 'Unit permit')}{req.permitRequired && ' *'}</label><FileUpload purpose="permit" value={permits} onChange={setPermits} max={4} label={t('ارفع التصريح', 'Upload permit')} /></div>
+      <div><label className="label">{t('مستندات أخرى (صك، عقد إيجار…)', 'Other documents (title deed, lease…)')}</label><FileUpload purpose="property-doc" value={otherDocs} onChange={setOtherDocs} max={6} /></div>
     </div>,
   ]
 
   const last = step === steps.length - 1
   return (
     <div className="mx-auto max-w-4xl">
-      <h1 className="text-2xl font-bold md:text-3xl">{id ? t('تعديل العقار', 'Edit property') : t('إضافة عقار جديد', 'Add a new property')}</h1>
+      <h1 className="text-2xl font-bold md:text-3xl">{id ? t('تعديل المكان', 'Edit property') : t('إضافة مكان جديد', 'Add a new property')}</h1>
+      {status?.status === 'Rejected' && <div className="mt-4 rounded-2xl bg-coral/10 p-4 text-sm text-coral"><b>{t('رفضت الإدارة هذه الوحدة:', 'The team rejected this unit:')}</b> {status.reason}<div className="text-xs">{t('عدّل البيانات واحفظها، وستُرسل للمراجعة مرة أخرى.', 'Fix the details and save to resubmit.')}</div></div>}
+      {status?.status === 'Hidden' && status.reason && <div className="mt-4 rounded-2xl bg-black/5 p-4 text-sm">{t('الإدارة أخفت الوحدة:', 'Hidden by the team:')} {status.reason}</div>}
+      {status?.status === 'Pending' && <div className="mt-4 rounded-2xl bg-gold/15 p-4 text-sm text-amber-800">{t('الوحدة قيد المراجعة لدى الإدارة.', 'The unit is under review.')}</div>}
       <div className="no-scrollbar mt-6 flex gap-2 overflow-x-auto pb-2">
         {steps.map((s, i) => (
           <button key={i} onClick={() => (i < step || valid.slice(0, i).every(Boolean)) && setStep(i)}
-            className={`flex shrink-0 items-center gap-2 rounded-full px-3 py-2 text-sm transition ${i === step ? 'bg-ink text-white' : i < step ? 'bg-brand-50 text-brand-700' : 'bg-white text-ink/50'}`}>
+            className={`flex shrink-0 items-center gap-2 rounded-full px-3 py-2 text-sm transition ${i === step ? 'bg-brand-600 text-white' : i < step ? 'bg-brand-50 text-brand-700' : 'bg-white text-ink/50'}`}>
             <span className={`grid size-6 place-items-center rounded-full text-xs ${i === step ? 'bg-white text-ink' : i < step ? 'bg-brand-600 text-white' : 'bg-black/5'}`}>{i < step ? <Check className="size-3.5" /> : i + 1}</span>
             {s}
           </button>
@@ -226,7 +273,7 @@ export default function PropertyWizard() {
       </div>
 
       <div className="card mt-6 p-6 md:p-8">
-        <h2 className="mb-6 text-xl font-semibold">{t('المرحلة', 'Step')} {step + 1}: {steps[step]}</h2>
+        <h2 className="mb-6 text-xl font-semibold">{t('الخطوة', 'Step')} {step + 1}: {steps[step]}</h2>
         <AnimatePresence mode="wait">
           <motion.div key={step} initial={{ opacity: 0, x: ar ? -20 : 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: ar ? 20 : -20 }} transition={{ duration: 0.2 }}>
             {body[step]}
@@ -235,9 +282,9 @@ export default function PropertyWizard() {
       </div>
 
       <div className="mt-6 flex justify-between">
-        <button className="btn-ghost" disabled={step === 0} onClick={() => setStep(step - 1)}>{ar ? <ArrowRight className="size-4" /> : <ArrowLeft className="size-4" />}{t('السابق', 'Back')}</button>
+        <button className="btn-ghost" disabled={step === 0} onClick={() => setStep(step - 1)}>{ar ? <ArrowRight className="size-4" /> : <ArrowLeft className="size-4" />}{t('رجوع', 'Back')}</button>
         {last ? (
-          <button className="btn-primary px-8" disabled={busy || !valid.every(Boolean)} onClick={submit}>{busy && <Spinner />}{id ? t('حفظ التعديلات', 'Save changes') : t('نشر العقار', 'Submit listing')}</button>
+          <button className="btn-primary px-8" disabled={busy || !valid.every(Boolean)} onClick={submit}>{busy && <Spinner />}{id ? t('احفظ التعديلات', 'Save changes') : t('انشر المكان', 'Submit listing')}</button>
         ) : (
           <button className="btn-primary px-8" disabled={!valid[step]} onClick={() => setStep(step + 1)}>{t('التالي', 'Next')}{ar ? <ArrowLeft className="size-4" /> : <ArrowRight className="size-4" />}</button>
         )}

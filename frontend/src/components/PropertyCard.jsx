@@ -6,6 +6,7 @@ import { Img, RatingPill } from './ui'
 import { useLang } from '../lib/i18n'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/store'
+import { isGuestFavorite } from '../lib/ratings'
 
 export function FavButton({ id, initial = false, className = '' }) {
   const { requireAuth } = useAuth()
@@ -56,6 +57,7 @@ export default function PropertyCard({ p, fav = false, onHover, compact = false,
 
           <div className="absolute inset-x-3 top-3 flex items-start justify-between">
             <div className="flex flex-col items-start gap-1.5">
+              {isGuestFavorite(p.rating, p.reviews) && <span className="rounded-full bg-white px-3 py-1.5 text-xs font-bold text-ink shadow-md">{t('مفضّل لدى الضيوف', 'Guest favorite')}</span>}
               {p.discount > 0 && <span className="rounded-full bg-coral px-2.5 py-1 text-xs font-semibold text-white shadow">{t(`خصم ${p.discount}%`, `${p.discount}% off`)}</span>}
               {p.isFeatured && <span className="rounded-full bg-white/90 px-2.5 py-1 text-xs font-semibold text-brand-700 shadow">✦ {t('مميز', 'Featured')}</span>}
             </div>

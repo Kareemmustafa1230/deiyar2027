@@ -103,8 +103,13 @@ export function AuthProvider({ children }) {
     hub.on('notification', (n) => {
       setUnread((c) => c + 1)
       toast(n.body, 'info', n.title)
+      window.dispatchEvent(new CustomEvent('app-notification', { detail: n }))
     })
-    hub.on('message', (m) => toast(m.body, 'info', '💬'))
+    hub.on('message', (m) => {
+      window.dispatchEvent(new CustomEvent('chat-message', { detail: m }))
+      if (!window.location.pathname.match(/\/(messages|host\/inbox)/)) toast(m.body, 'info', '💬')
+    })
+    hub.on('chat-masked', (m) => window.dispatchEvent(new CustomEvent('chat-message', { detail: m })))
     hub.start().catch(() => {})
     hubRef.current = hub
     return () => { hub.stop() }
