@@ -54,6 +54,7 @@ public class CouponService(AppDb db)
         if (c == null || !c.IsActive) return (null, 0, "coupon_invalid");
         if ((c.StartsAt is { } s && s > now) || (c.EndsAt is { } e && e < now)) return (null, 0, "coupon_expired");
         if (c.PropertyId is { } pid && pid != propertyId) return (null, 0, "coupon_not_applicable");
+        if (c.UserId is { } owner && owner != userId) return (null, 0, "coupon_not_applicable");
         if (subtotal < c.MinSubtotal) return (null, 0, "coupon_min_subtotal");
         if (c.MaxUses is { } max && c.UsedCount >= max) return (null, 0, "coupon_used_up");
         if (userId is { } uid && await db.CouponRedemptions.CountAsync(r => r.CouponId == c.Id && r.UserId == uid) >= c.MaxUsesPerUser) return (null, 0, "coupon_already_used");

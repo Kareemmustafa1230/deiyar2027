@@ -30,6 +30,10 @@ else if (Environment.GetEnvironmentVariable("DB_HOST") is { Length: > 0 } dbHost
         $"SSL Mode={Environment.GetEnvironmentVariable("DB_SSL_MODE") ?? "Require"}";
 }
 
+// Error monitoring: only when Sentry__Dsn is set on the server.
+if (builder.Configuration["Sentry:Dsn"] is { Length: > 0 } sentryDsn)
+    builder.WebHost.UseSentry(o => { o.Dsn = sentryDsn; o.TracesSampleRate = 0.1; o.SendDefaultPii = false; });
+
 builder.Services.AddOpenApi();
 builder.Services.AddDbContext<AppDb>(o => o.UseNpgsql(builder.Configuration.GetConnectionString("Default"), x => x.UseNetTopologySuite()));
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -56,7 +60,28 @@ builder.Services.AddScoped<IPaymentGateway, DemoGateway>();
 builder.Services.AddScoped<CouponService>();
 builder.Services.AddScoped<PaymentService>();
 builder.Services.AddHostedService<PaymentSweeper>();
-builder.Services.AddSingleton<IFileStorage, LocalFileStorage>();
+if (CloudinaryFileStorage.Configured(builder.Configuration)) builder.Services.AddSingleton<IFileStorage, CloudinaryFileStorage>();
+else builder.Services.AddSingleton<IFileStorage, LocalFileStorage>();
+builder.Services.Configure<MessagingOptions>(builder.Configuration.GetSection("Messaging"));
+builder.Services.AddScoped<SmsSender>();
+builder.Services.AddScoped<WhatsAppSender>();
+builder.Services.AddScoped<EmailSender>();
+builder.Services.AddScoped<OtpSender>();
+builder.Services.AddSingleton<OutboundQueue>();
+builder.Services.AddHostedService<OutboundWorker>();
+builder.Services.AddSingleton<WebPushService>();
+builder.Services.AddHostedService<WebPushWorker>();
+builder.Services.AddScoped<ReferralService>();
+builder.Services.AddScoped<CalendarSync>();
+builder.Services.AddHostedService<PlatformJobs>();
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = 429;
+    // Sign-in endpoints: per IP, so nobody can burn the SMS balance or brute-force codes.
+    o.AddPolicy("auth", http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) }));
+});
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<AuditService>();
 builder.Services.AddScoped<PrivateFiles>();
@@ -89,12 +114,24 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
             var db = ctx.HttpContext.RequestServices.GetRequiredService<AppDb>();
             var id = ctx.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
             var user = Guid.TryParse(id, out var uid)
-                ? await db.Users.AsNoTracking().Where(u => u.Id == uid).Select(u => new { u.IsActive, u.DeletedAt, u.Role }).FirstOrDefaultAsync()
+                ? await db.Users.AsNoTracking().Where(u => u.Id == uid).Select(u => new { u.IsActive, u.DeletedAt, u.Role, u.StaffPermissions }).FirstOrDefaultAsync()
                 : null;
             if (user == null || !user.IsActive || user.DeletedAt != null) { ctx.Fail("account_disabled"); return; }
             var identity = (System.Security.Claims.ClaimsIdentity)ctx.Principal!.Identity!;
             foreach (var c in identity.FindAll(System.Security.Claims.ClaimTypes.Role).ToList()) identity.RemoveClaim(c);
             identity.AddClaim(new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, user.Role.ToString()));
+            if (user.Role == MyProject.API.Data.UserRole.Admin && user.StaffPermissions != null) identity.AddClaim(new System.Security.Claims.Claim("perms", user.StaffPermissions));
+            // Co-host token: the member acts as the owner (their id becomes the owner's), and "actor" keeps who really did it.
+            if (identity.FindFirst("acting_host")?.Value is { } hostText && Guid.TryParse(hostText, out var hostId))
+            {
+                var owner = await db.HostTeam.AsNoTracking().Where(t => t.HostId == hostId && t.MemberId == uid && t.Host!.IsActive).Select(t => t.Host!.Role).FirstOrDefaultAsync();
+                if (owner is not (MyProject.API.Data.UserRole.Host or MyProject.API.Data.UserRole.Admin)) { ctx.Fail("team_access_removed"); return; }
+                identity.RemoveClaim(identity.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!);
+                identity.AddClaim(new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, hostId.ToString()));
+                identity.AddClaim(new System.Security.Claims.Claim("actor", uid.ToString()));
+                foreach (var c in identity.FindAll(System.Security.Claims.ClaimTypes.Role).ToList()) identity.RemoveClaim(c);
+                identity.AddClaim(new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Host"));
+            }
         },
     };
 });
@@ -121,6 +158,7 @@ using (var scope = app.Services.CreateScope())
     // It does nothing if the database already has data.
     if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("SeedDemoData")) { await Seed.Run(db); await Seed.DemoMessages(db); }
     await BookingOps.EnsureSettings(db);
+    await GrowthEndpoints.EnsureContent(db);
     await scope.ServiceProvider.GetRequiredService<LedgerService>().Backfill();
 }
 
@@ -131,6 +169,9 @@ app.UseDefaultFiles(); // serves wwwroot/index.html (the built frontend) at "/"
 app.UseStaticFiles();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
+app.UseMiddleware<StaffPermissionMiddleware>();
+app.UseMiddleware<TeamGuardMiddleware>();
 
 app.MapAuth();
 app.MapPublic();
@@ -145,6 +186,8 @@ app.MapClaims();
 app.MapChatSafety();
 app.MapPayments();
 app.MapAdminOps();
+app.MapGrowth();
+app.MapSeo();
 app.MapHub<NotificationHub>("/hubs/notifications");
 
 // The React app is published into wwwroot. Unknown /api, /hubs and /uploads paths stay 404s;
@@ -152,6 +195,8 @@ app.MapHub<NotificationHub>("/hubs/notifications");
 app.Map("/api/{**rest}", () => Results.NotFound());
 app.Map("/hubs/{**rest}", () => Results.NotFound());
 app.Map("/uploads/{**rest}", () => Results.NotFound());
+// Property pages get their own title/description/image tags so links shared on WhatsApp and X show a preview.
+app.MapGet("/property/{id:guid}", SeoEndpoints.PropertyPage);
 app.MapFallbackToFile("index.html");
 
 app.Run();

@@ -11,7 +11,8 @@ public record PropertyReq(
     int TypeId, Direction Direction, int Area, int Rooms, int MasterRooms, int SingleBeds, int DoubleBeds, int Bathrooms,
     int Pools, int Capacity, decimal PricePerNight, int DiscountPercent, decimal? Deposit, bool FreeCancellation,
     string CancellationPolicy, string CheckInTime, string CheckOutTime, string? VideoUrl, List<string> Images, List<int> LookupIds,
-    string? PermitNumber = null, int? CancellationPolicyId = null, List<PropertyDocReq>? Documents = null);
+    string? PermitNumber = null, int? CancellationPolicyId = null, List<PropertyDocReq>? Documents = null,
+    string? TourismLicense = null, DateOnly? TourismLicenseExpiry = null);
 public record PropertyDocReq(PropertyDocumentKind Kind, Guid FileId, string? Note);
 public record GuestRateReq(int Score, string Comment);
 /// <summary>Applies to every night from From to To (inclusive), optionally only on the given weekdays (0 = Sunday).</summary>
@@ -40,6 +41,7 @@ public static class HostEndpoints
         x.Images = r.Images.Select((u, i) => new PropertyImage { Url = u, Order = i }).ToList();
         x.PermitNumber = r.PermitNumber?.Trim();
         x.CancellationPolicyId = r.CancellationPolicyId;
+        if (r.TourismLicense != null) { x.TourismLicense = r.TourismLicense.Trim() is { Length: > 0 } t ? t : null; x.TourismLicenseExpiry = r.TourismLicenseExpiry; }
     }
 
     /// <summary>Server-side submission checks: images, permit document and a valid policy (UI checks are only a convenience).</summary>
@@ -49,6 +51,7 @@ public static class HostEndpoints
         if (r.Images.Count < (int)await pricing.Setting("minPropertyImages", 1)) return "not_enough_images";
         var docs = r.Documents ?? [];
         if (await BookingOps.Flag(db, "requirePropertyPermit") && !docs.Any(d => d.Kind == PropertyDocumentKind.Permit)) return "permit_required";
+        if (await BookingOps.Flag(db, "requireTourismLicense") && string.IsNullOrWhiteSpace(r.TourismLicense)) return "tourism_license_required";
         if (!await files.OwnsAll(docs.Select(d => d.FileId), host)) return "invalid_files";
         if (r.CancellationPolicyId is { } pid && !await db.CancellationPolicies.AnyAsync(c => c.Id == pid && c.IsActive)) return "invalid_policy";
         return null;
@@ -107,6 +110,7 @@ public static class HostEndpoints
         {
             minImages = (int)await pricing.Setting("minPropertyImages", 1),
             permitRequired = await BookingOps.Flag(db, "requirePropertyPermit"),
+            tourismLicenseRequired = await BookingOps.Flag(db, "requireTourismLicense"),
             policies = await db.CancellationPolicies.Where(x => x.IsActive).OrderByDescending(x => x.IsDefault).ThenBy(x => x.NameAr)
                 .Select(x => new { x.Id, x.NameAr, x.NameEn, x.Description, x.IsDefault, rules = x.Rules.OrderBy(r => r.CancelledBy).ThenByDescending(r => r.MinHoursBeforeCheckIn).ToList() }).ToListAsync(),
         });
@@ -118,6 +122,9 @@ public static class HostEndpoints
             if (x == null) return Results.NotFound();
             if (to < from || to.DayNumber - from.DayNumber > 120) return Results.BadRequest(new { error = "invalid_range" });
             var blocked = (await db.PropertyDays.Where(d => d.PropertyId == id && d.Date >= from && d.Date <= to && d.Blocked).Select(d => d.Date).ToListAsync()).ToHashSet();
+            // Nights taken on other platforms (imported iCal feeds) show as closed.
+            foreach (var e in await db.ExternalBlocks.Where(e => e.PropertyId == id && e.From <= to && e.To > from).ToListAsync())
+                for (var d = e.From; d < e.To; d = d.AddDays(1)) blocked.Add(d);
             var nights = await pricing.NightsAsync(x, from, to.AddDays(1));
             var stays = await db.Bookings.Where(b => b.PropertyId == id && b.Status != BookingStatus.Cancelled && b.CheckIn <= to && b.CheckOut > from)
                 .Select(b => new { b.Id, b.Code, b.CheckIn, b.CheckOut, b.Status, guest = b.Guest!.FullName }).ToListAsync();
@@ -285,7 +292,8 @@ public static class HostEndpoints
         {
             var x = await db.Properties.Include(x => x.Images).Include(x => x.Lookups).Include(x => x.Documents).FirstOrDefaultAsync(x => x.Id == id && x.HostId == p.UserId());
             if (x == null) return Results.NotFound();
-            if (await Validate(r, p.UserId(), db, pricing, files) is { } err) return Results.BadRequest(new { error = err });
+            if (await Validate(r with { TourismLicense = r.TourismLicense ?? x.TourismLicense }, p.UserId(), db, pricing, files) is { } err) return Results.BadRequest(new { error = err });
+            var oldPrice = x.EffectivePrice;
             // Changes to what the admin verified (photos, documents, location, identity of the unit) send it back to review.
             var material = x.Title != r.Title || x.Address != r.Address || x.TypeId != r.TypeId || x.CityId != r.CityId || x.DistrictId != r.DistrictId
                 || Math.Abs(x.Lat - r.Lat) > 0.0005 || Math.Abs(x.Lng - r.Lng) > 0.0005 || (x.PermitNumber ?? "") != (r.PermitNumber ?? "").Trim()
@@ -305,6 +313,10 @@ public static class HostEndpoints
             }
             await db.SaveChangesAsync();
             if (resubmit) await NotifyAdmins(db, notify, "وحدة معدّلة بانتظار المراجعة", x);
+            // Price-drop alert for everyone who saved this place.
+            if (x.Status == PropertyStatus.Approved && x.EffectivePrice < oldPrice)
+                foreach (var fan in await db.Favorites.Where(f => f.PropertyId == id).Select(f => f.UserId).ToListAsync())
+                    await notify.Send(fan, "نزل السعر 🔻", $"{x.Title} صار بـ {x.EffectivePrice:0} ر.س بدل {oldPrice:0} ر.س", "price", $"/property/{id}", external: false);
             return Results.Ok(new { x.Status });
         });
 

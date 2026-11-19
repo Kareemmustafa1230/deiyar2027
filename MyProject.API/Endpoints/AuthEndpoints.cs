@@ -6,18 +6,18 @@ using MyProject.API.Services;
 namespace MyProject.API.Endpoints;
 
 public record SendOtpReq(string Phone, string Mode);
-public record VerifyReq(string Phone, string Code, string? FullName, string? Email, UserRole? Role, bool AcceptTerms);
+public record VerifyReq(string Phone, string Code, string? FullName, string? Email, UserRole? Role, bool AcceptTerms, string? ReferralCode = null);
 public record UpdateMeReq(string FullName, string? Email, string? Phone, string? Address, DateOnly? BirthDate, string? AvatarUrl, string? Bio);
 
 public static class AuthEndpoints
 {
-    static string Normalize(string phone) => new(phone.Where(char.IsDigit).ToArray());
+    public static string Normalize(string phone) => new(phone.Where(char.IsDigit).ToArray());
 
     public static void MapAuth(this WebApplication app)
     {
-        var g = app.MapGroup("/api/auth");
+        var g = app.MapGroup("/api/auth").RequireRateLimiting("auth");
 
-        g.MapPost("/send-otp", async (SendOtpReq req, AppDb db, IWebHostEnvironment env, IConfiguration config, ILogger<Program> log) =>
+        g.MapPost("/send-otp", async (SendOtpReq req, HttpContext http, AppDb db, IWebHostEnvironment env, IConfiguration config, OtpSender sender, ILogger<Program> log) =>
         {
             var phone = Normalize(req.Phone);
             if (phone.Length < 9) return Results.BadRequest(new { error = "invalid_phone" });
@@ -25,18 +25,33 @@ public static class AuthEndpoints
             if (req.Mode == "login" && !exists) return Results.NotFound(new { error = "not_registered" });
             if (req.Mode == "register" && exists) return Results.Conflict(new { error = "already_registered" });
 
-            var code = Random.Shared.Next(100000, 999999).ToString();
+            // Limits: one code per phone per minute, 5 per phone per hour, 30 per network per hour.
+            var now = DateTime.UtcNow;
+            var ip = http.Connection.RemoteIpAddress?.ToString();
+            var last = await db.OtpSends.Where(o => o.Phone == phone).OrderByDescending(o => o.At).Select(o => (DateTime?)o.At).FirstOrDefaultAsync();
+            if (last > now.AddSeconds(-60)) return Results.Json(new { error = "wait", retryAfter = (int)(60 - (now - last.Value).TotalSeconds) }, statusCode: 429);
+            if (await db.OtpSends.CountAsync(o => o.Phone == phone && o.At > now.AddHours(-1)) >= 5
+                || (ip != null && await db.OtpSends.CountAsync(o => o.Ip == ip && o.At > now.AddHours(-1)) >= 30))
+                return Results.Json(new { error = "too_many_codes" }, statusCode: 429);
+
+            var code = System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
             db.OtpCodes.RemoveRange(db.OtpCodes.Where(o => o.Phone == phone));
-            db.OtpCodes.Add(new OtpCode { Phone = phone, Code = code, ExpiresAt = DateTime.UtcNow.AddMinutes(5) });
+            db.OtpCodes.Add(new OtpCode { Phone = phone, Code = code, ExpiresAt = now.AddMinutes(5) });
+            db.OtpSends.Add(new OtpSend { Phone = phone, Ip = ip });
+            await db.OtpSends.Where(o => o.At < now.AddDays(-2)).ExecuteDeleteAsync();
             await db.SaveChangesAsync();
-            // TODO: plug an SMS gateway (Unifonic / Twilio). Until then the code is logged, and shown in the login
-            // dialog in Development or when ShowOtpOnScreen=true (demo servers only: anyone could sign in as anyone).
-            log.LogInformation("OTP for {Phone}: {Code}", phone, code);
-            var showCode = env.IsDevelopment() || config.GetValue<bool>("ShowOtpOnScreen");
-            return Results.Ok(new { sent = true, devCode = showCode ? code : null });
+
+            // WhatsApp / SMS when a provider is linked. Otherwise the code is only logged, and shown in the dialog in
+            // Development or when ShowOtpOnScreen=true (demo servers only: anyone could sign in as anyone).
+            var channel = sender.AnyLinked ? await sender.Send(phone, code) : null;
+            if (channel == null) log.LogInformation("OTP for {Phone}: {Code}", phone, code);
+            if (sender.AnyLinked && channel == null && !env.IsDevelopment() && !config.GetValue<bool>("ShowOtpOnScreen"))
+                return Results.Json(new { error = "otp_send_failed" }, statusCode: 502);
+            var showCode = channel == null && (env.IsDevelopment() || config.GetValue<bool>("ShowOtpOnScreen"));
+            return Results.Ok(new { sent = true, channel, devCode = showCode ? code : null });
         });
 
-        g.MapPost("/verify", async (VerifyReq req, AppDb db, TokenService tokens) =>
+        g.MapPost("/verify", async (VerifyReq req, HttpContext http, AppDb db, TokenService tokens, ReferralService referrals) =>
         {
             var phone = Normalize(req.Phone);
             var otp = await db.OtpCodes.FirstOrDefaultAsync(o => o.Phone == phone);
@@ -51,6 +66,7 @@ public static class AuthEndpoints
             db.OtpCodes.Remove(otp);
 
             var user = await db.Users.FirstOrDefaultAsync(u => u.Phone == phone);
+            var isNew = user == null;
             if (user == null)
             {
                 if (string.IsNullOrWhiteSpace(req.FullName)) return Results.BadRequest(new { error = "name_required" });
@@ -65,6 +81,14 @@ public static class AuthEndpoints
             else if (!user.IsActive) return Results.Json(new { error = "account_disabled" }, statusCode: 403);
             else if (req.Role is UserRole.Host && user.Role == UserRole.Guest) user.Role = UserRole.Host; // guests can become hosts
 
+            await db.SaveChangesAsync();
+            if (isNew) await referrals.OnSignup(user, req.ReferralCode);
+            var device = http.Request.Headers["X-Device-Id"].FirstOrDefault();
+            db.LoginEvents.Add(new LoginEvent
+            {
+                UserId = user.Id, Ip = http.Connection.RemoteIpAddress?.ToString(),
+                DeviceId = device is { Length: > 0 and <= 64 } ? device : null, UserAgent = http.Request.Headers.UserAgent.ToString() is { } ua && ua.Length > 300 ? ua[..300] : http.Request.Headers.UserAgent.ToString(),
+            });
             await db.SaveChangesAsync();
             return Results.Ok(new { token = tokens.Create(user), user = user.ToDto() });
         });

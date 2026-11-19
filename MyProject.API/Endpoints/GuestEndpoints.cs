@@ -5,10 +5,10 @@ using MyProject.API.Services;
 
 namespace MyProject.API.Endpoints;
 
-public record CreateBookingReq(Guid PropertyId, DateOnly CheckIn, DateOnly CheckOut, int Guests, PaymentMethod PaymentMethod, string? Notes);
+public record CreateBookingReq(Guid PropertyId, DateOnly CheckIn, DateOnly CheckOut, int Guests, PaymentMethod PaymentMethod, string? Notes, string? CouponCode = null);
 public record ChangeDatesReq(DateOnly CheckIn, DateOnly CheckOut);
 public record ExtendReq(int Nights);
-public record ReviewReq(int Overall, int Accuracy, int Cleanliness, int Facilities, int HostScore, string Comment);
+public record ReviewReq(int Overall, int Accuracy, int Cleanliness, int Facilities, int HostScore, string Comment, List<string>? Photos = null);
 public record TicketReq(string Subject, string Message);
 public record MessageReq(Guid To, Guid? PropertyId, string Body);
 public record CancelReq(string? Reason);
@@ -56,7 +56,7 @@ public static class GuestEndpoints
             return new { isFavorite = f == null };
         });
 
-        g.MapPost("/bookings", async (CreateBookingReq req, ClaimsPrincipal p, HttpContext http, AppDb db, PricingService pricing, CancellationService cancellation, PaymentService payments, Microsoft.Extensions.Options.IOptions<PaymentOptions> paymentOptions) =>
+        g.MapPost("/bookings", async (CreateBookingReq req, ClaimsPrincipal p, HttpContext http, AppDb db, PricingService pricing, CancellationService cancellation, PaymentService payments, CouponService coupons, Microsoft.Extensions.Options.IOptions<PaymentOptions> paymentOptions) =>
         {
             // Bank transfer stays in the enum only so older bookings keep their recorded payment method.
             if (req.PaymentMethod == PaymentMethod.BankTransfer) return Results.BadRequest(new { error = "payment_method_unavailable" });
@@ -72,17 +72,31 @@ public static class GuestEndpoints
             if (!await pricing.IsAvailable(prop.Id, req.CheckIn, req.CheckOut)) return Results.Conflict(new { error = "not_available" });
 
             var q = await pricing.QuoteAsync(prop, req.CheckIn, req.CheckOut);
+            var (coupon, discount, couponError) = await coupons.Evaluate(req.CouponCode, user.Id, prop.Id, q.Subtotal);
+            if (couponError != null) return Results.BadRequest(new { error = couponError });
+            var (fee, vat, total) = coupon == null ? (q.ServiceFee, q.Vat, q.Total) : await GrowthEndpoints.PriceWithCoupon(db, pricing, q, discount, coupon.FundedBy);
+            var hostFunded = coupon?.FundedBy == CouponFunding.Host ? discount : 0;
+            var commissionPct = await pricing.Setting("hostCommissionPercent", 0);
             // The dates are held while the guest pays. PaymentService confirms the booking and writes the ledger once money is verified.
             var b = new Booking
             {
                 Code = $"BK{DateTime.UtcNow:yyMMdd}{Random.Shared.Next(100000, 999999)}", PropertyId = prop.Id, GuestId = user.Id,
                 CheckIn = req.CheckIn, CheckOut = req.CheckOut, Guests = req.Guests, NightPrice = q.NightPrice, Subtotal = q.Subtotal,
-                ServiceFee = q.ServiceFee, Vat = q.Vat, Deposit = q.Deposit, Total = q.Total, PaymentMethod = req.PaymentMethod,
+                ServiceFee = fee, Vat = vat, Deposit = q.Deposit, Total = total, PaymentMethod = req.PaymentMethod,
                 Notes = req.Notes, Status = BookingStatus.PendingPayment,
-                HostCommission = Math.Round(q.Subtotal * await pricing.Setting("hostCommissionPercent", 0) / 100m, 2),
+                // Commission is on the stay price; a host-funded coupon lowers that base, a platform-funded one does not.
+                HostCommission = Math.Round((q.Subtotal - hostFunded) * commissionPct / 100m, 2), CommissionPercent = commissionPct,
+                Discount = discount, HostFundedDiscount = hostFunded, CouponCode = coupon?.Code,
                 CancellationPolicyId = (await cancellation.PolicyFor(prop))?.Id,
             };
             db.Bookings.Add(b);
+            await db.SaveChangesAsync();
+            if (coupon != null && !await coupons.Reserve(coupon, user.Id, b.Id, discount))
+            {
+                db.Bookings.Remove(b);
+                await db.SaveChangesAsync();
+                return Results.BadRequest(new { error = "coupon_used_up" });
+            }
             await db.SaveChangesAsync();
             var started = await payments.Start(b, prop, user, PaymentEndpoints.BaseUrl(http, paymentOptions));
             if (!started.Ok) return Results.Json(new { error = started.Error }, statusCode: started.Error is "email_required" or "tabby_rejected" ? 422 : 502);
@@ -165,6 +179,8 @@ public static class GuestEndpoints
             {
                 BookingId = id, PropertyId = b.PropertyId, GuestId = b.GuestId, Overall = clamp(req.Overall), Accuracy = clamp(req.Accuracy),
                 Cleanliness = clamp(req.Cleanliness), Facilities = clamp(req.Facilities), HostScore = clamp(req.HostScore), Comment = req.Comment,
+                // Only photos uploaded through our own storage, at most 6.
+                Photos = (req.Photos ?? []).Where(u => u.StartsWith("/uploads/") || u.StartsWith("https://res.cloudinary.com/")).Take(6).ToList(),
             });
             await db.SaveChangesAsync();
             var prop = (await db.Properties.FindAsync(b.PropertyId))!;

@@ -44,6 +44,18 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<Coupon> Coupons => Set<Coupon>();
     public DbSet<CouponRedemption> CouponRedemptions => Set<CouponRedemption>();
+    public DbSet<OtpSend> OtpSends => Set<OtpSend>();
+    public DbSet<LoginEvent> LoginEvents => Set<LoginEvent>();
+    public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
+    public DbSet<HostTeamMember> HostTeam => Set<HostTeamMember>();
+    public DbSet<CalendarFeed> CalendarFeeds => Set<CalendarFeed>();
+    public DbSet<ExternalBlock> ExternalBlocks => Set<ExternalBlock>();
+    public DbSet<SavedSearch> SavedSearches => Set<SavedSearch>();
+    public DbSet<MessageTemplate> MessageTemplates => Set<MessageTemplate>();
+    public DbSet<MessageTemplateSent> MessageTemplatesSent => Set<MessageTemplateSent>();
+    public DbSet<SearchLog> SearchLogs => Set<SearchLog>();
+    public DbSet<ContentPage> ContentPages => Set<ContentPage>();
+    public DbSet<FaqItem> Faq => Set<FaqItem>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -118,6 +130,24 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         });
         b.Entity<Transfer>().HasIndex(x => x.IdempotencyKey).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
         b.Entity<Payment>(e => { e.HasIndex(x => x.BookingId); e.HasIndex(x => new { x.Provider, x.ProviderReference }); e.HasIndex(x => new { x.Status, x.ExpiresAt }); e.HasOne(x => x.Booking).WithMany().HasForeignKey(x => x.BookingId).OnDelete(DeleteBehavior.Restrict); });
+        b.Entity<OtpSend>().HasIndex(x => new { x.Phone, x.At });
+        b.Entity<OtpSend>().HasIndex(x => new { x.Ip, x.At });
+        b.Entity<LoginEvent>(e => { e.HasIndex(x => x.DeviceId); e.HasIndex(x => x.Ip); e.HasIndex(x => new { x.UserId, x.At }); });
+        b.Entity<PushSubscription>(e => { e.HasIndex(x => x.Endpoint).IsUnique(); e.HasIndex(x => x.UserId); });
+        b.Entity<HostTeamMember>(e =>
+        {
+            e.HasKey(x => new { x.HostId, x.MemberId });
+            e.HasOne(x => x.Host).WithMany().HasForeignKey(x => x.HostId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<CalendarFeed>().HasOne<Property>().WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<ExternalBlock>(e => { e.HasIndex(x => new { x.PropertyId, x.From, x.To }); e.HasOne<CalendarFeed>().WithMany().HasForeignKey(x => x.FeedId).OnDelete(DeleteBehavior.Cascade); });
+        b.Entity<SavedSearch>().HasIndex(x => x.UserId);
+        b.Entity<MessageTemplate>().HasIndex(x => x.HostId);
+        b.Entity<MessageTemplateSent>().HasKey(x => new { x.TemplateId, x.BookingId });
+        b.Entity<SearchLog>().HasIndex(x => x.At);
+        b.Entity<ContentPage>().HasKey(x => x.Key);
+        b.Entity<User>().HasIndex(u => u.ReferralCode).IsUnique().HasFilter("\"ReferralCode\" IS NOT NULL");
         b.Entity<ServiceBooking>().HasOne(s => s.Host).WithMany().HasForeignKey(s => s.HostId).OnDelete(DeleteBehavior.Restrict);
     }
 }

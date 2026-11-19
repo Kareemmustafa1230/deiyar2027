@@ -30,6 +30,8 @@ public class SearchQuery
     public int? CapacityId { get; set; }
     public DateOnly? CheckIn { get; set; }
     public DateOnly? CheckOut { get; set; }
+    /// <summary>Flexible dates: also match stays shifted up to this many days earlier or later (0-3).</summary>
+    public int? Flex { get; set; }
     public double? Lat { get; set; }
     public double? Lng { get; set; }
     public double? RadiusKm { get; set; }
@@ -80,7 +82,7 @@ public static class PublicEndpoints
 
         api.MapGet("/stats", (AppDb db) => Stats(db));
 
-        api.MapGet("/properties", async ([AsParameters] SearchQuery q, AppDb db, ClaimsPrincipal p) =>
+        api.MapGet("/properties", async ([AsParameters] SearchQuery q, HttpContext http, AppDb db, ClaimsPrincipal p) =>
         {
             var query = db.Properties.Where(x => x.Status == PropertyStatus.Approved);
 
@@ -112,9 +114,23 @@ public static class PublicEndpoints
             if (q.CapacityId is { } capId && await db.Lookups.FindAsync(capId) is { } cap)
                 query = query.Where(x => x.Capacity >= (cap.Min ?? 0) && x.Capacity <= (cap.Max ?? 1000));
             if (q.CheckIn is { } ci && q.CheckOut is { } co && co > ci)
-                query = query.Where(x => !db.Bookings.Any(b => b.PropertyId == x.Id && b.Status != BookingStatus.Cancelled && b.CheckIn < co && b.CheckOut > ci));
-            if (q.CheckIn is { } ci2 && q.CheckOut is { } co2 && co2 > ci2)
-                query = query.Where(x => !db.PropertyDays.Any(d => d.PropertyId == x.Id && d.Blocked && d.Date >= ci2 && d.Date < co2));
+            {
+                IQueryable<Property> FreeFor(IQueryable<Property> src, DateOnly a, DateOnly b) => src.Where(x =>
+                    !db.Bookings.Any(k => k.PropertyId == x.Id && k.Status != BookingStatus.Cancelled && k.CheckIn < b && k.CheckOut > a)
+                    && !db.PropertyDays.Any(d => d.PropertyId == x.Id && d.Blocked && d.Date >= a && d.Date < b)
+                    && !db.ExternalBlocks.Any(e => e.PropertyId == x.Id && e.From < b && e.To > a));
+                var flex = Math.Clamp(q.Flex ?? 0, 0, 3);
+                if (flex == 0) query = FreeFor(query, ci, co);
+                else
+                {
+                    // Any shift of the same length within ±flex days counts as a match.
+                    var ids = new HashSet<Guid>();
+                    var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(3));
+                    for (var k = -flex; k <= flex; k++)
+                        if (ci.AddDays(k) >= today) ids.UnionWith(await FreeFor(query, ci.AddDays(k), co.AddDays(k)).Select(x => x.Id).ToListAsync());
+                    query = query.Where(x => ids.Contains(x.Id));
+                }
+            }
             if (q.Lat is { } lat && q.Lng is { } lng)
             {
                 var center = new Point(lng, lat) { SRID = 4326 };
@@ -136,6 +152,16 @@ public static class PublicEndpoints
             var pageSize = Math.Clamp(q.PageSize ?? 24, 1, 200);
             var page = Math.Max(q.Page ?? 1, 1);
             var items = await query.Skip((page - 1) * pageSize).Take(pageSize).Select(Map.Card).ToListAsync();
+            // Search analytics (first page only, map panning excluded): what people look for and where we have nothing.
+            if (page == 1 && q.Bbox == null)
+            {
+                db.SearchLogs.Add(new SearchLog
+                {
+                    UserId = OptionalUser(p), Text = q.Q?.Trim() is { Length: > 0 } t ? t[..Math.Min(t.Length, 100)] : null, CityId = q.CityId,
+                    TypeId = Ints(q.TypeIds) is { Count: 1 } one ? one[0] : null, Query = http.Request.QueryString.Value is { } qs && qs.Length > 500 ? qs[..500] : http.Request.QueryString.Value ?? "", Results = total,
+                });
+                await db.SaveChangesAsync();
+            }
             return new { total, page, pageSize, items };
         });
 
@@ -163,7 +189,7 @@ public static class PublicEndpoints
             {
                 x.Id, x.Code, x.Title, x.Description, x.Address, x.Area, x.Rooms, x.MasterRooms, x.SingleBeds, x.DoubleBeds,
                 x.Bathrooms, x.Pools, x.Capacity, x.PricePerNight, price = x.EffectivePrice, x.DiscountPercent, x.Deposit,
-                x.FreeCancellation, x.CancellationPolicy, x.CheckInTime, x.CheckOutTime, x.VideoUrl, x.LocationGuaranteed,
+                x.FreeCancellation, x.CancellationPolicy, x.CheckInTime, x.CheckOutTime, x.VideoUrl, x.LocationGuaranteed, x.TourismLicense,
                 x.Rating, x.ReviewsCount, x.Status, x.Direction, x.IsFeatured, x.CancellationPolicyId,
                 city = new Name(x.City!.NameAr, x.City.NameEn), district = new Name(x.District!.NameAr, x.District.NameEn),
                 type = new Name(x.Type!.NameAr, x.Type.NameEn), x.CityId, x.DistrictId, x.TypeId,
@@ -180,7 +206,8 @@ public static class PublicEndpoints
                 booked = (await db.Bookings.Where(b => b.PropertyId == id && b.Status != BookingStatus.Cancelled && b.CheckOut >= today)
                     .Select(b => new { from = b.CheckIn, to = b.CheckOut }).ToListAsync())
                     .Concat((await db.PropertyDays.Where(d => d.PropertyId == id && d.Blocked && d.Date >= today).Select(d => d.Date).ToListAsync())
-                        .Select(d => new { from = d, to = d.AddDays(1) })),
+                        .Select(d => new { from = d, to = d.AddDays(1) }))
+                    .Concat(await db.ExternalBlocks.Where(e => e.PropertyId == id && e.To > today).Select(e => new { from = e.From, to = e.To }).ToListAsync()),
                 isFavorite = uid != null && await db.Favorites.AnyAsync(f => f.UserId == uid && f.PropertyId == id),
                 // Automatic discount running right now (e.g. last-minute deal for tonight), shown as a badge.
                 liveDiscount = await LiveDiscount(db, pricing, x, today),
@@ -194,12 +221,12 @@ public static class PublicEndpoints
             var reviews = db.Reviews.Where(r => r.PropertyId == id && !r.IsHidden);
             var rows = await reviews.OrderByDescending(r => r.CreatedAt).Take(MaxListedReviews).Select(r => new
             {
-                r.Id, r.Overall, r.Comment, r.HostReply, r.CreatedAt, guest = r.Guest!.FullName, avatar = r.Guest.AvatarUrl, guestSince = r.Guest.CreatedAt,
+                r.Id, r.Overall, r.Comment, r.HostReply, r.CreatedAt, r.Photos, guest = r.Guest!.FullName, avatar = r.Guest.AvatarUrl, guestSince = r.Guest.CreatedAt,
                 stay = db.Bookings.Where(b => b.Id == r.BookingId).Select(b => new { b.CheckIn, b.CheckOut }).FirstOrDefault(),
             }).ToListAsync();
             var items = rows.Select(r => new
             {
-                r.Id, r.Overall, r.Comment, r.HostReply, r.CreatedAt, r.guest, r.avatar,
+                r.Id, r.Overall, r.Comment, r.HostReply, r.CreatedAt, r.Photos, r.guest, r.avatar,
                 memberYears = (int)((DateTime.UtcNow - r.guestSince).TotalDays / 365.25),
                 nights = r.stay == null ? 0 : r.stay.CheckOut.DayNumber - r.stay.CheckIn.DayNumber,
                 topics = ReviewTopics.Of(r.Comment),
@@ -324,14 +351,17 @@ public static class PublicEndpoints
             .ToListAsync();
         if (touched.Count == 0) return await Recommend(db, null, take);
 
+        var w = await db.Settings.Where(x => x.Key.StartsWith("recommend.")).ToDictionaryAsync(x => x.Key, x => double.TryParse(x.Value, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 0);
+        double W(string k, double d) => w.TryGetValue("recommend." + k, out var v) ? v : d;
+        var (wType, wCity, wPrice, wRating, wFeatured) = (W("typeWeight", 3), W("cityWeight", 2), W("priceWeight", 1), W("ratingWeight", 0.1), W("featuredBoost", 0.5));
         var profile = await db.Properties.Where(x => touched.Contains(x.Id)).Select(x => new { x.TypeId, x.CityId, x.PricePerNight }).ToListAsync();
         var typeIds = profile.GroupBy(x => x.TypeId).OrderByDescending(g => g.Count()).Select(g => g.Key).Take(3).ToList();
         var cityIds = profile.GroupBy(x => x.CityId).OrderByDescending(g => g.Count()).Select(g => g.Key).Take(3).ToList();
         var avgPrice = profile.Average(x => x.PricePerNight);
 
         return await approved
-            .OrderByDescending(x => (typeIds.Contains(x.TypeId) ? 3 : 0) + (cityIds.Contains(x.CityId) ? 2 : 0)
-                + (x.PricePerNight >= avgPrice * 0.6m && x.PricePerNight <= avgPrice * 1.5m ? 1 : 0) + x.Rating / 10)
+            .OrderByDescending(x => (typeIds.Contains(x.TypeId) ? wType : 0) + (cityIds.Contains(x.CityId) ? wCity : 0)
+                + (x.PricePerNight >= avgPrice * 0.6m && x.PricePerNight <= avgPrice * 1.5m ? wPrice : 0) + x.Rating * wRating + (x.IsFeatured ? wFeatured : 0))
             .Take(take).Select(Map.Card).ToListAsync();
     }
 }

@@ -41,6 +41,12 @@ public class User
     public string? PayoutBankName { get; set; }
     public string? PayoutAccountName { get; set; }
     public string? PayoutIban { get; set; }
+    /// <summary>Admins only: comma-separated admin sections this staff member may open. Null = full access (super admin).</summary>
+    public string? StaffPermissions { get; set; }
+    /// <summary>Shared to invite friends; each side gets a coupon (see ReferralService).</summary>
+    public string? ReferralCode { get; set; }
+    public Guid? ReferredById { get; set; }
+    public bool ReferralRewarded { get; set; }
 }
 
 public class OtpCode
@@ -138,6 +144,18 @@ public class Property
     public DateTime? SubmittedAt { get; set; }
     public DateTime? ReviewedAt { get; set; }
     public Guid? ReviewedById { get; set; }
+    /// <summary>Ministry of Tourism licence for short-term rental units (required by law in KSA).</summary>
+    public string? TourismLicense { get; set; }
+    public DateOnly? TourismLicenseExpiry { get; set; }
+    /// <summary>Arrival guide: shown to the guest only on a confirmed booking, from the day of check-in.</summary>
+    public string? AccessCode { get; set; }
+    public string? WifiName { get; set; }
+    public string? WifiPassword { get; set; }
+    public string? ArrivalGuide { get; set; }
+    /// <summary>Secret part of the public .ics export link.</summary>
+    public string IcalToken { get; set; } = Guid.NewGuid().ToString("N");
+    /// <summary>Provider service booked automatically for each check-out (cleaning).</summary>
+    public Guid? AutoCleaningServiceId { get; set; }
     public List<PropertyDocument> Documents { get; set; } = [];
     public List<PropertyImage> Images { get; set; } = [];
     public List<Lookup> Lookups { get; set; } = [];
@@ -217,6 +235,7 @@ public class Review
     public int Facilities { get; set; }
     public int HostScore { get; set; }
     public string Comment { get; set; } = "";
+    public List<string> Photos { get; set; } = [];
     public string? HostReply { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public bool IsHidden { get; set; }

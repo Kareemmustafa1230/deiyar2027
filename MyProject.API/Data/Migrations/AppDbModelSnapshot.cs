@@ -197,6 +197,44 @@ namespace MyProject.API.Data.Migrations
                     b.ToTable("Bookings");
                 });
 
+            modelBuilder.Entity("MyProject.API.Data.CalendarFeed", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BlockedNights")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastError")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("LastSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("PropertyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PropertyId");
+
+                    b.ToTable("CalendarFeeds");
+                });
+
             modelBuilder.Entity("MyProject.API.Data.CancellationPolicy", b =>
                 {
                     b.Property<int>("Id")
@@ -458,6 +496,35 @@ namespace MyProject.API.Data.Migrations
                     b.ToTable("Claims");
                 });
 
+            modelBuilder.Entity("MyProject.API.Data.ContentPage", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasColumnType("text");
+
+                    b.Property<string>("BodyAr")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("BodyEn")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TitleAr")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TitleEn")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("ContentPages");
+                });
+
             modelBuilder.Entity("MyProject.API.Data.Coupon", b =>
                 {
                     b.Property<int>("Id")
@@ -497,6 +564,9 @@ namespace MyProject.API.Data.Migrations
                     b.Property<decimal>("MinSubtotal")
                         .HasColumnType("numeric");
 
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
                     b.Property<Guid?>("PropertyId")
                         .HasColumnType("uuid");
 
@@ -505,6 +575,9 @@ namespace MyProject.API.Data.Migrations
 
                     b.Property<int>("UsedCount")
                         .HasColumnType("integer");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid");
 
                     b.Property<decimal>("Value")
                         .HasColumnType("numeric");
@@ -576,6 +649,74 @@ namespace MyProject.API.Data.Migrations
                     b.ToTable("Districts");
                 });
 
+            modelBuilder.Entity("MyProject.API.Data.ExternalBlock", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("FeedId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("From")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("PropertyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Summary")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("To")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FeedId");
+
+                    b.HasIndex("PropertyId", "From", "To");
+
+                    b.ToTable("ExternalBlocks");
+                });
+
+            modelBuilder.Entity("MyProject.API.Data.FaqItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AnswerAr")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("AnswerEn")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Audience")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Order")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("QuestionAr")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("QuestionEn")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Faq");
+                });
+
             modelBuilder.Entity("MyProject.API.Data.Favorite", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -643,6 +784,24 @@ namespace MyProject.API.Data.Migrations
                     b.HasIndex("HostId");
 
                     b.ToTable("GuestRatings");
+                });
+
+            modelBuilder.Entity("MyProject.API.Data.HostTeamMember", b =>
+                {
+                    b.Property<Guid>("HostId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("HostId", "MemberId");
+
+                    b.HasIndex("MemberId");
+
+                    b.ToTable("HostTeam");
                 });
 
             modelBuilder.Entity("MyProject.API.Data.IdentityVerification", b =>
@@ -771,6 +930,40 @@ namespace MyProject.API.Data.Migrations
                     b.ToTable("Ledger");
                 });
 
+            modelBuilder.Entity("MyProject.API.Data.LoginEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeviceId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Ip")
+                        .HasColumnType("text");
+
+                    b.Property<string>("UserAgent")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeviceId");
+
+                    b.HasIndex("Ip");
+
+                    b.HasIndex("UserId", "At");
+
+                    b.ToTable("LoginEvents");
+                });
+
             modelBuilder.Entity("MyProject.API.Data.Lookup", b =>
                 {
                     b.Property<int>("Id")
@@ -841,6 +1034,60 @@ namespace MyProject.API.Data.Migrations
                     b.HasIndex("SenderId");
 
                     b.ToTable("Messages");
+                });
+
+            modelBuilder.Entity("MyProject.API.Data.MessageTemplate", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("HostId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("PropertyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Trigger")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HostId");
+
+                    b.ToTable("MessageTemplates");
+                });
+
+            modelBuilder.Entity("MyProject.API.Data.MessageTemplateSent", b =>
+                {
+                    b.Property<int>("TemplateId")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("BookingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("TemplateId", "BookingId");
+
+                    b.ToTable("MessageTemplatesSent");
                 });
 
             modelBuilder.Entity("MyProject.API.Data.Notification", b =>
@@ -948,6 +1195,33 @@ namespace MyProject.API.Data.Migrations
                     b.ToTable("OtpCodes");
                 });
 
+            modelBuilder.Entity("MyProject.API.Data.OtpSend", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Ip")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Ip", "At");
+
+                    b.HasIndex("Phone", "At");
+
+                    b.ToTable("OtpSends");
+                });
+
             modelBuilder.Entity("MyProject.API.Data.Payment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1027,12 +1301,21 @@ namespace MyProject.API.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AccessCode")
+                        .HasColumnType("text");
+
                     b.Property<string>("Address")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<int>("Area")
                         .HasColumnType("integer");
+
+                    b.Property<string>("ArrivalGuide")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("AutoCleaningServiceId")
+                        .HasColumnType("uuid");
 
                     b.Property<int>("Bathrooms")
                         .HasColumnType("integer");
@@ -1089,6 +1372,10 @@ namespace MyProject.API.Data.Migrations
 
                     b.Property<Guid>("HostId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("IcalToken")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<bool>("IsFeatured")
                         .HasColumnType("boolean");
@@ -1149,6 +1436,12 @@ namespace MyProject.API.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("TourismLicense")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly?>("TourismLicenseExpiry")
+                        .HasColumnType("date");
+
                     b.Property<int>("TypeId")
                         .HasColumnType("integer");
 
@@ -1157,6 +1450,12 @@ namespace MyProject.API.Data.Migrations
 
                     b.Property<int>("Views")
                         .HasColumnType("integer");
+
+                    b.Property<string>("WifiName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("WifiPassword")
+                        .HasColumnType("text");
 
                     b.HasKey("Id");
 
@@ -1400,6 +1699,42 @@ namespace MyProject.API.Data.Migrations
                     b.ToTable("WeekdayPrices");
                 });
 
+            modelBuilder.Entity("MyProject.API.Data.PushSubscription", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Auth")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("P256dh")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Endpoint")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("PushSubscriptions");
+                });
+
             modelBuilder.Entity("MyProject.API.Data.Review", b =>
                 {
                     b.Property<int>("Id")
@@ -1451,6 +1786,10 @@ namespace MyProject.API.Data.Migrations
                     b.Property<int>("Overall")
                         .HasColumnType("integer");
 
+                    b.PrimitiveCollection<List<string>>("Photos")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
                     b.Property<Guid>("PropertyId")
                         .HasColumnType("uuid");
 
@@ -1459,6 +1798,75 @@ namespace MyProject.API.Data.Migrations
                     b.HasIndex("GuestId");
 
                     b.ToTable("Reviews");
+                });
+
+            modelBuilder.Entity("MyProject.API.Data.SavedSearch", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("LastCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Query")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("SavedSearches");
+                });
+
+            modelBuilder.Entity("MyProject.API.Data.SearchLog", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("CityId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Query")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Results")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Text")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("TypeId")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("At");
+
+                    b.ToTable("SearchLogs");
                 });
 
             modelBuilder.Entity("MyProject.API.Data.Service", b =>
@@ -1843,8 +2251,20 @@ namespace MyProject.API.Data.Migrations
                     b.Property<bool>("ProfileCompleted")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("ReferralCode")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("ReferralRewarded")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("ReferredById")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("Role")
                         .HasColumnType("integer");
+
+                    b.Property<string>("StaffPermissions")
+                        .HasColumnType("text");
 
                     b.Property<int>("VerificationStatus")
                         .HasColumnType("integer");
@@ -1853,6 +2273,10 @@ namespace MyProject.API.Data.Migrations
 
                     b.HasIndex("Phone")
                         .IsUnique();
+
+                    b.HasIndex("ReferralCode")
+                        .IsUnique()
+                        .HasFilter("\"ReferralCode\" IS NOT NULL");
 
                     b.ToTable("Users");
                 });
@@ -1889,6 +2313,15 @@ namespace MyProject.API.Data.Migrations
                     b.Navigation("Guest");
 
                     b.Navigation("Property");
+                });
+
+            modelBuilder.Entity("MyProject.API.Data.CalendarFeed", b =>
+                {
+                    b.HasOne("MyProject.API.Data.Property", null)
+                        .WithMany()
+                        .HasForeignKey("PropertyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("MyProject.API.Data.CancellationRule", b =>
@@ -1965,6 +2398,15 @@ namespace MyProject.API.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("MyProject.API.Data.ExternalBlock", b =>
+                {
+                    b.HasOne("MyProject.API.Data.CalendarFeed", null)
+                        .WithMany()
+                        .HasForeignKey("FeedId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("MyProject.API.Data.Favorite", b =>
                 {
                     b.HasOne("MyProject.API.Data.Property", "Property")
@@ -1995,6 +2437,25 @@ namespace MyProject.API.Data.Migrations
                     b.Navigation("Host");
                 });
 
+            modelBuilder.Entity("MyProject.API.Data.HostTeamMember", b =>
+                {
+                    b.HasOne("MyProject.API.Data.User", "Host")
+                        .WithMany()
+                        .HasForeignKey("HostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MyProject.API.Data.User", "Member")
+                        .WithMany()
+                        .HasForeignKey("MemberId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Host");
+
+                    b.Navigation("Member");
+                });
+
             modelBuilder.Entity("MyProject.API.Data.IdentityVerification", b =>
                 {
                     b.HasOne("MyProject.API.Data.User", "User")
@@ -2019,6 +2480,17 @@ namespace MyProject.API.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Booking");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("MyProject.API.Data.LoginEvent", b =>
+                {
+                    b.HasOne("MyProject.API.Data.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("User");
                 });

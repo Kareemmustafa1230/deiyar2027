@@ -44,6 +44,9 @@ public class Coupon
     /// <summary>Platform: the owner still earns on the full price. Host: the owner's earnings and commission use the discounted price.</summary>
     public CouponFunding FundedBy { get; set; }
     public Guid? PropertyId { get; set; }
+    /// <summary>Personal coupon (referral / welcome): only this account can use it.</summary>
+    public Guid? UserId { get; set; }
+    public string? Note { get; set; }
     public DateTime? StartsAt { get; set; }
     public DateTime? EndsAt { get; set; }
     public int? MaxUses { get; set; }

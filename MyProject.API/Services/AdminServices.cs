@@ -16,7 +16,8 @@ public class AuditService(AppDb db, IHttpContextAccessor http)
         var id = p?.FindFirstValue(ClaimTypes.NameIdentifier);
         db.AuditLogs.Add(new AuditLog
         {
-            ActorId = id != null ? Guid.Parse(id) : null,
+            // A co-host acts as the owner; the audit trail keeps the real person.
+            ActorId = p?.FindFirstValue("actor") is { } actor ? Guid.Parse(actor) : id != null ? Guid.Parse(id) : null,
             ActorName = p?.FindFirstValue(ClaimTypes.Name) ?? "system",
             Action = action, EntityType = entityType, EntityId = entityId.ToString() ?? "", Summary = summary,
             Data = data == null ? null : JsonSerializer.Serialize(data),
@@ -122,7 +123,7 @@ public class CancellationService(AppDb db)
         if (b.Status == BookingStatus.PendingPayment) return new(0, 0, 0, 0, 0, 0, "لم يتم دفع الحجز، لذلك لا يوجد مبلغ مسترد", null);
         var policy = await PolicyFor(p);
         var hours = (LocalToUtc(b.CheckIn, p.CheckInTime) - nowUtc).TotalHours;
-        var hostShare = b.Subtotal - b.HostCommission;
+        var hostShare = b.HostShare;
 
         if (by == CancelledBy.Platform)
             return new(b.Total, 0, 0, hostShare, b.ServiceFee, b.Vat, "إلغاء من المنصة: استرداد كامل", policy?.Id);
@@ -172,7 +173,9 @@ public class LedgerService(AppDb db)
         Add(LedgerKind.PlatformFee, null, b, b.ServiceFee, $"رسوم خدمة {b.Code}");
         Add(LedgerKind.HostCommission, hostId, b, b.HostCommission, $"عمولة المنصة من المالك {b.Code}");
         Add(LedgerKind.Vat, null, b, b.Vat, $"ضريبة {b.Code}");
-        Add(LedgerKind.HostEarning, hostId, b, b.Subtotal - b.HostCommission, $"مستحق المالك عن {b.Code}");
+        Add(LedgerKind.HostEarning, hostId, b, b.HostShare, $"مستحق المالك عن {b.Code}");
+        // A platform-funded coupon is the platform's cost: the owner still earns on the full price.
+        Add(LedgerKind.PlatformFee, null, b, -(b.Discount - b.HostFundedDiscount), $"خصم كوبون {b.CouponCode} على المنصة {b.Code}");
         Add(LedgerKind.DepositHeld, b.GuestId, b, b.Deposit, $"تأمين محجوز {b.Code}");
     }
 
@@ -200,7 +203,7 @@ public class LedgerService(AppDb db)
         Add(LedgerKind.GuestPayment, b.GuestId, b, b.Total - oldTotal, $"{what} {b.Code}");
         Add(LedgerKind.PlatformFee, null, b, (b.ServiceFee + b.ExtraFees) - (oldFee + oldExtra), $"{what} {b.Code}");
         Add(LedgerKind.Vat, null, b, b.Vat - oldVat, $"{what} {b.Code}");
-        var earning = b.Subtotal - b.HostCommission;
+        var earning = b.HostShare;
         if (earning > oldEarning) Add(LedgerKind.HostEarning, hostId, b, earning - oldEarning, $"{what} {b.Code}");
         else Add(LedgerKind.HostEarningReversal, hostId, b, oldEarning - earning, $"{what} {b.Code}");
     }

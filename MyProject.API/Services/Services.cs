@@ -11,7 +11,8 @@ namespace MyProject.API.Services;
 
 public class TokenService(IConfiguration config)
 {
-    public string Create(User user)
+    /// <param name="actingHost">Co-host token: the member signs in as this owner (checked again on every request).</param>
+    public string Create(User user, Guid? actingHost = null)
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(config["Jwt:Key"]!));
         var token = new JwtSecurityToken(
@@ -22,6 +23,7 @@ public class TokenService(IConfiguration config)
                 new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
                 new Claim(ClaimTypes.Name, user.FullName),
                 new Claim(ClaimTypes.Role, user.Role.ToString()),
+                .. actingHost is { } h ? new[] { new Claim("acting_host", h.ToString()) } : [],
             ],
             expires: DateTime.UtcNow.AddDays(30),
             signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
@@ -30,18 +32,21 @@ public class TokenService(IConfiguration config)
 }
 
 /// <summary>Stores a notification and pushes it live over SignalR to the user's group.</summary>
-public class Notifier(AppDb db, IHubContext<NotificationHub> hub)
+public class Notifier(AppDb db, IHubContext<NotificationHub> hub, OutboundQueue outbound, WebPushService push)
 {
-    public async Task Send(Guid userId, string title, string body, string type = "info", string? link = null)
+    /// <summary>In-app notification + live SignalR push. Booking and payment updates also go out by WhatsApp/SMS/email and browser push.</summary>
+    public async Task Send(Guid userId, string title, string body, string type = "info", string? link = null, bool? external = null)
     {
         var n = new Notification { UserId = userId, Title = title, Body = body, Type = type, Link = link };
         db.Notifications.Add(n);
         await db.SaveChangesAsync();
         await hub.Clients.Group(userId.ToString()).SendAsync("notification", n);
+        if (external ?? type is "booking" or "payment") outbound.Enqueue(new OutboundMessage(userId, title, body, link, type));
+        push.Enqueue(userId, title, body, link);
     }
 }
 
-/// <summary>File storage abstraction: local disk now, swap for Cloudinary/S3 by registering another implementation.</summary>
+/// <summary>Public uploads (listing photos, avatars). Cloudinary when Storage__Cloudinary__* is set, otherwise the server's disk.</summary>
 public interface IFileStorage
 {
     Task<string> Save(IFormFile file);
@@ -57,6 +62,34 @@ public class LocalFileStorage(IWebHostEnvironment env) : IFileStorage
         await using var fs = File.Create(Path.Combine(dir, name));
         await file.CopyToAsync(fs);
         return $"/uploads/{name}";
+    }
+}
+
+/// <summary>Signed uploads to Cloudinary (Storage__Cloudinary__CloudName / ApiKey / ApiSecret). Files survive redeploys and are served from a CDN.</summary>
+public class CloudinaryFileStorage(IHttpClientFactory http, IConfiguration config) : IFileStorage
+{
+    public static bool Configured(IConfiguration c) =>
+        !string.IsNullOrEmpty(c["Storage:Cloudinary:CloudName"]) && !string.IsNullOrEmpty(c["Storage:Cloudinary:ApiKey"]) && !string.IsNullOrEmpty(c["Storage:Cloudinary:ApiSecret"]);
+
+    public async Task<string> Save(IFormFile file)
+    {
+        var cloud = config["Storage:Cloudinary:CloudName"]!;
+        var folder = config["Storage:Cloudinary:Folder"] ?? "deiyar";
+        var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        // Signature = SHA-1 of the alphabetically sorted params followed by the API secret.
+        var toSign = $"folder={folder}&timestamp={ts}{config["Storage:Cloudinary:ApiSecret"]}";
+        var signature = Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(toSign)));
+        using var form = new MultipartFormDataContent();
+        await using var stream = file.OpenReadStream();
+        form.Add(new StreamContent(stream), "file", file.FileName);
+        form.Add(new StringContent(config["Storage:Cloudinary:ApiKey"]!), "api_key");
+        form.Add(new StringContent(ts), "timestamp");
+        form.Add(new StringContent(folder), "folder");
+        form.Add(new StringContent(signature), "signature");
+        using var res = await http.CreateClient().PostAsync($"https://api.cloudinary.com/v1_1/{cloud}/auto/upload", form);
+        res.EnsureSuccessStatusCode();
+        var json = await System.Text.Json.JsonDocument.ParseAsync(await res.Content.ReadAsStreamAsync());
+        return json.RootElement.GetProperty("secure_url").GetString()!;
     }
 }
 
@@ -134,6 +167,7 @@ public class PricingService(AppDb db)
 
     public async Task<bool> IsAvailable(Guid propertyId, DateOnly from, DateOnly to, Guid? ignoreBooking = null) =>
         !await db.PropertyDays.AnyAsync(d => d.PropertyId == propertyId && d.Blocked && d.Date >= from && d.Date < to)
+        && !await db.ExternalBlocks.AnyAsync(e => e.PropertyId == propertyId && e.From < to && e.To > from)
         && await db.Bookings.AllAsync(b => b.PropertyId != propertyId || b.Id == ignoreBooking
             || b.Status == BookingStatus.Cancelled || b.CheckOut <= from || b.CheckIn >= to);
 }
