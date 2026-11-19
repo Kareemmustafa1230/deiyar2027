@@ -34,6 +34,9 @@ import ContactHost from './pages/ContactHost'
 import PaymentResult, { PaymentDemo } from './pages/PaymentResult'
 import { AdminPayments } from './pages/admin/AdminPayments'
 import { useAuth } from './lib/store'
+import { InvoicePage } from './pages/Growth'
+import { HostStatement, HostTeam, HostTemplates, PropertyExtras } from './pages/host/HostGrowth'
+import { AdminAnalytics, AdminContent, AdminCoupons, AdminStaff } from './pages/admin/AdminGrowth'
 
 const hostLinks = [
   ['/host', 'layout-dashboard', 'الرئيسية', 'Overview'],
@@ -42,6 +45,9 @@ const hostLinks = [
   ['/host/bookings', 'calendar-check', 'الحجوزات', 'Bookings'],
   ['/host/services', 'sparkles', 'اطلب خدمات', 'Services'],
   ['/host/reports', 'bar-chart-3', 'تقاريري', 'Reports'],
+  ['/host/statement', 'file-spreadsheet', 'كشف الحساب', 'Statement'],
+  ['/host/templates', 'message-square-text', 'الرسائل التلقائية', 'Auto messages'],
+  ['/host/team', 'users', 'فريق الإدارة', 'Co-hosts'],
   ['/host/inbox', 'message-square', 'رسائل الضيوف', 'Guests'],
   ['/host/claims', 'shield-alert', 'طلبات التعويض', 'Claims'],
   ['/host/support', 'life-buoy', 'الدعم والمساعدة', 'Support'],
@@ -57,23 +63,27 @@ const providerLinks = [
 ]
 const adminLinks = [
   ['/admin', 'layout-dashboard', 'الرئيسية', 'Overview'],
-  ['/admin/tickets', 'life-buoy', 'الدعم', 'Support'],
-  ['/admin/users', 'users', 'الحسابات', 'Accounts'],
-  ['/admin/verifications', 'badge-check', 'توثيق الهوية', 'ID verification'],
-  ['/admin/properties', 'building-2', 'مراجعة الوحدات', 'Listing review'],
-  ['/admin/bookings', 'calendar-check', 'الحجوزات', 'Bookings'],
-  ['/admin/finance', 'wallet', 'الحسابات المالية', 'Finance'],
-  ['/admin/payments', 'credit-card', 'بوابات الدفع', 'Payment gateways'],
-  ['/admin/claims', 'shield-alert', 'التعويضات', 'Compensation'],
-  ['/admin/chat-safety', 'message-square-warning', 'أمان المحادثات', 'Chat safety'],
-  ['/admin/reviews', 'star', 'التقييمات', 'Reviews'],
-  ['/admin/policies', 'file-x', 'سياسات الإلغاء', 'Cancellation policies'],
-  ['/admin/services', 'wrench', 'خدماتي', 'Services'],
-  ['/admin/offers', 'tag', 'العروض المميزة', 'Offers'],
-  ['/admin/notifications', 'megaphone', 'إدارة الإشعارات', 'Notifications'],
-  ['/admin/catalog', 'list-checks', 'القوائم والتصنيفات', 'Catalog'],
-  ['/admin/audit', 'scroll-text', 'سجل العمليات', 'Audit log'],
-  ['/admin/settings', 'settings', 'الإعدادات', 'Settings'],
+  ['/admin/tickets', 'life-buoy', 'الدعم', 'Support', 'tickets'],
+  ['/admin/users', 'users', 'الحسابات', 'Accounts', 'users'],
+  ['/admin/verifications', 'badge-check', 'توثيق الهوية', 'ID verification', 'verifications'],
+  ['/admin/properties', 'building-2', 'مراجعة الوحدات', 'Listing review', 'properties'],
+  ['/admin/bookings', 'calendar-check', 'الحجوزات', 'Bookings', 'bookings'],
+  ['/admin/finance', 'wallet', 'الحسابات المالية', 'Finance', 'finance'],
+  ['/admin/payments', 'credit-card', 'بوابات الدفع', 'Payment gateways', 'payments'],
+  ['/admin/coupons', 'ticket-percent', 'أكواد الخصم', 'Promo codes', 'coupons'],
+  ['/admin/analytics', 'chart-line', 'التحليلات', 'Analytics', 'analytics'],
+  ['/admin/claims', 'shield-alert', 'التعويضات', 'Compensation', 'claims'],
+  ['/admin/chat-safety', 'message-square-warning', 'أمان المحادثات', 'Chat safety', 'chatSafety'],
+  ['/admin/reviews', 'star', 'التقييمات', 'Reviews', 'reviews'],
+  ['/admin/policies', 'file-x', 'سياسات الإلغاء', 'Cancellation policies', 'policies'],
+  ['/admin/services', 'wrench', 'خدماتي', 'Services', 'services'],
+  ['/admin/offers', 'tag', 'العروض المميزة', 'Offers', 'offers'],
+  ['/admin/content', 'file-text', 'المحتوى والأسئلة', 'Content & FAQ', 'content'],
+  ['/admin/notifications', 'megaphone', 'إدارة الإشعارات', 'Notifications', 'notifications'],
+  ['/admin/catalog', 'list-checks', 'القوائم والتصنيفات', 'Catalog', 'catalog'],
+  ['/admin/staff', 'user-cog', 'صلاحيات الفريق', 'Staff permissions', 'staff'],
+  ['/admin/audit', 'scroll-text', 'سجل العمليات', 'Audit log', 'audit'],
+  ['/admin/settings', 'settings', 'الإعدادات', 'Settings', 'settings'],
 ]
 
 function RequireUser({ children }) {
@@ -83,6 +93,8 @@ function RequireUser({ children }) {
 }
 
 export default function App() {
+  // Remember an invite code from a shared link until the visitor signs up.
+  useEffect(() => { const ref = new URLSearchParams(window.location.search).get('ref'); if (ref) localStorage.setItem('ref', ref.toUpperCase()) }, [])
   return (
     <>
       <Routes>
@@ -103,6 +115,7 @@ export default function App() {
           <Route path="verification" element={<RequireUser><Verification /></RequireUser>} />
           <Route path="claims" element={<RequireUser><Claims /></RequireUser>} />
           <Route path="messages" element={<RequireUser><Messages /></RequireUser>} />
+          <Route path="invoice/:id" element={<RequireUser><InvoicePage /></RequireUser>} />
           {['about', 'terms', 'privacy', 'faq'].map((k) => <Route key={k} path={k} element={<StaticPage kind={k} />} />)}
         </Route>
 
@@ -118,6 +131,10 @@ export default function App() {
           <Route path="claims" element={<Claims host />} />
           <Route path="support" element={<Support />} />
           <Route path="calendar" element={<HostCalendar />} />
+          <Route path="properties/:id/extras" element={<PropertyExtras />} />
+          <Route path="team" element={<HostTeam />} />
+          <Route path="templates" element={<HostTemplates />} />
+          <Route path="statement" element={<HostStatement />} />
         </Route>
 
         <Route path="provider" element={<DashLayout roles={['Provider', 'Admin']} links={providerLinks} title="مقدم الخدمة · Provider" />}>
@@ -147,6 +164,10 @@ export default function App() {
           <Route path="tickets" element={<AdminTickets />} />
           <Route path="catalog" element={<AdminCatalog />} />
           <Route path="settings" element={<AdminSettings />} />
+          <Route path="coupons" element={<AdminCoupons />} />
+          <Route path="analytics" element={<AdminAnalytics />} />
+          <Route path="content" element={<AdminContent />} />
+          <Route path="staff" element={<AdminStaff />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />

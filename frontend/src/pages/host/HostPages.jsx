@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { CalendarDays, Eye, EyeOff, Pencil, Plus, Trash2, ExternalLink } from 'lucide-react'
+import { CalendarDays, Eye, EyeOff, KeyRound, Pencil, Plus, Trash2, ExternalLink } from 'lucide-react'
 import { DashHeader, Table } from '../../components/DashLayout'
 import { Confirm, Empty, Img, PageLoader, RatingPill, StatCard, StatusBadge } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -124,6 +124,7 @@ export function HostProperties() {
                 <div className="mt-4 grid grid-cols-5 gap-2">
                   <Link to={`/host/properties/${p.id}`} className="btn-soft btn-sm" title={t('عدّل', 'Edit')}><Pencil className="size-4" /></Link>
                   <Link to={`/host/calendar?property=${p.id}`} className="btn-ghost btn-sm" title={t('التقويم والأسعار', 'Calendar & pricing')}><CalendarDays className="size-4" /></Link>
+                  <Link to={`/host/properties/${p.id}/extras`} className="btn-ghost btn-sm" title={t('الترخيص، دليل الوصول، مزامنة التقويم', 'Licence, arrival guide, calendar sync')}><KeyRound className="size-4" /></Link>
                   <Link to={`/property/${p.id}`} className="btn-ghost btn-sm" title={t('عرض', 'View')}><ExternalLink className="size-4" /></Link>
                   <button className="btn-ghost btn-sm" disabled={!['Approved', 'Hidden'].includes(p.status)} onClick={() => setHide(p)} title={t('إخفاء/إظهار', 'Hide/show')}>
                     {p.status === 'Hidden' ? <Eye className="size-4" /> : <EyeOff className="size-4" />}

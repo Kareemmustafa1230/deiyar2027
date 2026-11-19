@@ -81,11 +81,14 @@ export default function HostLanding() {
     nav('/host/properties/new')
   }
 
-  const stories = [
+  // Admins manage success stories in Offers (type "story"): title = name, subtitle = quote, badge = role, link = YouTube video.
+  const { data: cmsStories } = useFetch('/api/stories')
+  const fallbackStories = [
     ['https://i.pravatar.cc/240?img=12', t('عبدالله — صاحب شاليه في الرياض', 'Abdullah — chalet owner, Riyadh'), t('"وصل إشغال شاليهي إلى 80% خلال ثلاثة أشهر فقط"', '"My chalet hit 80% occupancy in just 3 months"')],
     ['https://i.pravatar.cc/240?img=47', t('نورة — صاحبة شاليهات في جدة', 'Noura — chalets in Jeddah'), t('"أصبحت إدارة الحجوزات أسهل بكثير، وتصل التحويلات في وقتها"', '"Managing bookings is so much easier and payouts are on time"')],
     ['https://i.pravatar.cc/240?img=15', t('فيصل — صاحب مزرعة في الطائف', 'Faisal — farm owner, Taif'), t('"أصبحت مزرعتي مصدر دخل ثابت طوال العام"', '"My farm is now a steady source of income all year"')],
   ]
+  const stories = cmsStories?.length ? cmsStories.map((x) => [x.imageUrl, x.badge ? `${x.title} — ${x.badge}` : x.title, x.subtitle, x.link]) : fallbackStories
   const offers = [
     [CalendarCheck, t('أدِر حجوزاتك بسهولة', 'Effortless booking management'), t('تقويم واحد لكل شيء، وإشعار فوري مع كل حجز', 'Unified calendar & instant alerts')],
     [MessageSquareLock, t('تواصل بأمان', 'Secure messaging'), t('مراسلة داخل التطبيق تحمي خصوصيتك', 'In-app chat that protects your privacy')],
@@ -119,11 +122,12 @@ export default function HostLanding() {
             </div>
           </motion.div>
           <div className="grid gap-4">
-            {stories.map(([img, who, quote], i) => (
+            {stories.map(([img, who, quote, video], i) => (
               <motion.div key={i} initial={{ opacity: 0, x: -30 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.2 + i * 0.12 }}
                 className={`glass flex items-center gap-4 rounded-3xl !bg-white/10 p-4 text-white ${i === 1 ? 'lg:ms-12' : ''}`}>
                 <Img src={img} className="size-14 rounded-2xl" />
-                <div><p className="font-medium">{quote}</p><p className="mt-1 text-sm text-white/60">{who}</p></div>
+                <div><p className="font-medium">{quote}</p><p className="mt-1 text-sm text-white/60">{who}</p>
+                  {video && <a href={video} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-gold underline">{t('شاهد القصة', 'Watch the story')}</a>}</div>
               </motion.div>
             ))}
           </div>

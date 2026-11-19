@@ -255,6 +255,7 @@ export default function Property() {
             <span className="rounded-full bg-brand-50 px-2.5 py-1 font-medium text-brand-700">{n(p.type)}</span>
             {groups.Category?.slice(0, 2).map((c) => <span key={c.id} className="rounded-full bg-black/5 px-2.5 py-1">{n(c)}</span>)}
             <span className="flex items-center gap-1 text-ink/50"><Hash className="size-3.5" />{p.code}</span>
+            {p.tourismLicense && <span className="rounded-full bg-mint/10 px-2.5 py-1 text-xs font-medium text-emerald-700" title={t('ترخيص وزارة السياحة', 'Ministry of Tourism licence')}>{t('مرخّص من وزارة السياحة', 'Tourism licensed')} · <span dir="ltr">{p.tourismLicense}</span></span>}
           </div>
           <h1 className="mt-2 text-2xl font-bold md:text-4xl">{p.title}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-ink/60">

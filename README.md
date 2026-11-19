@@ -40,11 +40,30 @@ Log in with a phone number. In Development the OTP is shown in the login dialog.
 | Guest | 0500000002 |
 | Service provider | 0500000003 |
 
-## Not wired yet (stubs to replace before production)
+## Connecting the outside services
 
-- **SMS**: OTP codes are logged/returned in dev (`AuthEndpoints.cs`); plug Unifonic/Twilio.
-- **Payments**: bookings are confirmed immediately (`GuestEndpoints.cs`); integrate Moyasar/HyperPay, Tamara, Tabby.
-- **File storage**: `LocalFileStorage` writes to `wwwroot/uploads`; add a Cloudinary/S3 `IFileStorage`.
-- **Redis cache**: not added yet.
-- **Schema**: `EnsureCreated` is used; switch to EF migrations before the first deploy.
-- **Secrets**: `Jwt:Key` and the connection string in `appsettings.json` are dev values.
+Everything below works in demo mode until its keys are filled in (on the server: `web.config` environment variables).
+
+| Service | Setting(s) | Without it |
+|---|---|---|
+| WhatsApp login codes & booking messages (Meta Cloud API) | `Messaging__WhatsApp__Token`, `Messaging__WhatsApp__PhoneNumberId`; approved templates `deiyar_otp` (authentication) and `deiyar_update` (one `{{1}}` body) | falls back to SMS |
+| SMS (Unifonic / Taqnyat / Twilio) | `Messaging__Sms__Provider` + that provider's key | codes only in the server log (and on screen when `ShowOtpOnScreen=true`) |
+| Email | `Messaging__Email__Host/User/Password/From` | no emails |
+| Payments (Moyasar, Tamara, Tabby) | `Payments__*` | `Payments__DemoMode=true` simulates them |
+| Photo storage (Cloudinary) | `Storage__Cloudinary__CloudName/ApiKey/ApiSecret` | photos on the server disk |
+| Error monitoring (Sentry) | `Sentry__Dsn` (API), `VITE_SENTRY_DSN` at build time (site) | off |
+| Browser push | optional `Push__VapidPublicKey/PrivateKey` | keys are generated once and kept in Settings |
+| ZATCA invoice QR | admin Settings: `seller.name`, `seller.vatNumber` (15 digits), `seller.crNumber` | QR without a VAT number |
+| Nightly DB backup | GitHub secret `DATABASE_URL` (workflow `Database backup`) | no backups |
+
+Admin settings also hold: `otpChannel` (whatsapp/sms), `notify.whatsapp|sms|email`, `recommend.*` weights, `requireTourismLicense`,
+`autoCompleteBookings`, `referral.welcomePercent|rewardPercent|maxDiscount`.
+
+Not done (needs a contract first): Nafath identity login (via Elm or an approved provider), ZATCA phase-2 clearance (Fatoora onboarding),
+native iOS/Android apps (the site installs as a PWA meanwhile).
+
+## Tests
+
+```
+dotnet test MyProject.Tests
+```

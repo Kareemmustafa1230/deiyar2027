@@ -1,3 +1,4 @@
+import { SaveSearchButton } from './Growth'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -169,7 +170,7 @@ export default function Search() {
     return () => { cancel = true; clearTimeout(id) }
   }, [params]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const activeCount = Object.keys(f).filter((k) => !['sort', 'checkIn', 'checkOut', 'guests', 'cityId', 'q', 'bbox'].includes(k)).length
+  const activeCount = Object.keys(f).filter((k) => !['sort', 'checkIn', 'checkOut', 'guests', 'cityId', 'q', 'bbox', 'flex'].includes(k)).length
   const cityName = meta?.cities?.find((c) => c.id == f.cityId)
 
   return (
@@ -184,6 +185,15 @@ export default function Search() {
           {[['offers', t('عروض', 'Deals')], ['freeCancel', t('إلغاء مجاني', 'Free cancel')], ['noDeposit', t('بدون تأمين', 'No deposit')]].map(([k, l]) => (
             <button key={k} className={`chip ${f[k] ? 'chip-on' : ''}`} onClick={() => set({ [k]: f[k] ? '' : 'true' })}>{l}</button>
           ))}
+          {f.checkIn && f.checkOut && (
+            <Select className="input !w-auto !rounded-full !py-2 text-sm" value={f.flex || ''} onChange={(e) => set({ flex: e.target.value })}>
+              <option value="">{t('تواريخ محددة', 'Exact dates')}</option>
+              <option value="1">{t('± يوم', '± 1 day')}</option>
+              <option value="2">{t('± يومين', '± 2 days')}</option>
+              <option value="3">{t('± 3 أيام', '± 3 days')}</option>
+            </Select>
+          )}
+          <SaveSearchButton label={cityName ? t(cityName.nameAr, cityName.nameEn) : f.q} />
           <div className="ms-auto flex items-center gap-2">
             <Select className="input !w-auto !rounded-full !py-2 text-sm" value={f.sort || 'recommended'} onChange={(e) => set({ sort: e.target.value })}>
               <option value="recommended">{t('الأنسب لك', 'Recommended')}</option>

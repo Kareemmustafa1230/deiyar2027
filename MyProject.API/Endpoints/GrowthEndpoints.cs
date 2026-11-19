@@ -297,7 +297,8 @@ public static class GrowthEndpoints
                 var net = cancelled ? -r.CancellationPenalty : r.Subtotal - r.HostFundedDiscount - r.HostCommission;
                 return new { r.Code, r.property, r.guest, r.CheckIn, r.CheckOut, status = r.Status.ToString(), nights = r.CheckOut.DayNumber - r.CheckIn.DayNumber, gross = cancelled ? 0 : r.Subtotal, commission = cancelled ? 0 : r.HostCommission, discount = cancelled ? 0 : r.HostFundedDiscount, penalty = r.CancellationPenalty, net };
             }).ToList();
-            var payouts = await db.Transfers.Where(t => t.RecipientId == uid && t.Kind == TransferKind.HostPayout && t.Status == TransferStatus.Paid && t.PaidAt >= start.ToDateTime(TimeOnly.MinValue) && t.PaidAt < end.ToDateTime(TimeOnly.MinValue))
+            var (fromUtc, toUtc) = (DateTime.SpecifyKind(start.ToDateTime(TimeOnly.MinValue).AddHours(-3), DateTimeKind.Utc), DateTime.SpecifyKind(end.ToDateTime(TimeOnly.MinValue).AddHours(-3), DateTimeKind.Utc));
+            var payouts = await db.Transfers.Where(t => t.RecipientId == uid && t.Kind == TransferKind.HostPayout && t.Status == TransferStatus.Paid && t.PaidAt >= fromUtc && t.PaidAt < toUtc)
                 .Select(t => new { t.Code, t.Amount, t.PaidAt, t.Reference }).ToListAsync();
             if (format == "csv")
             {
@@ -377,7 +378,8 @@ public static class GrowthEndpoints
             var searches = await logs.CountAsync();
             var views = await db.PropertyViews.CountAsync(v => v.At >= since);
             var started = await db.Bookings.CountAsync(b => b.CreatedAt >= since);
-            var paid = await db.Bookings.CountAsync(b => b.CreatedAt >= since && b.ConfirmedAt != null);
+            var paid = await db.Bookings.CountAsync(b => b.CreatedAt >= since && b.Status != BookingStatus.PendingPayment
+                && !(b.Status == BookingStatus.Cancelled && b.CancellationReason != null && b.CancellationReason.StartsWith("payment_")));
             var completed = await db.Bookings.CountAsync(b => b.CreatedAt >= since && b.Status == BookingStatus.Completed);
             return new
             {

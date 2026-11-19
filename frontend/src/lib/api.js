@@ -3,6 +3,15 @@ const BASE = import.meta.env.VITE_API_URL ?? ''
 
 export const getToken = () => localStorage.getItem('token')
 
+/** A random id kept per browser, sent at sign-in so admins can spot several accounts on one device. */
+export function deviceId() {
+  try {
+    let id = localStorage.getItem('deviceId')
+    if (!id) { id = crypto.randomUUID?.() || String(Math.random()).slice(2); localStorage.setItem('deviceId', id) }
+    return id
+  } catch { return '' }
+}
+
 export class ApiError extends Error {
   constructor(status, body) {
     super(body?.error || `HTTP ${status}`)
@@ -16,6 +25,7 @@ async function request(method, path, body) {
   const headers = {}
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
+  if (path.startsWith('/api/auth/')) headers['X-Device-Id'] = deviceId()
   let payload = body
   if (body && !(body instanceof FormData)) {
     headers['Content-Type'] = 'application/json'

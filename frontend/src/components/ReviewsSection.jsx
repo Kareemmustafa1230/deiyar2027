@@ -91,6 +91,11 @@ function ReviewCard({ review: r }) {
       </div>
       <p className={`mt-2 whitespace-pre-line leading-7 text-ink/85 ${long && !open ? 'line-clamp-3' : ''}`}>{r.comment}</p>
       {long && <button type="button" className="mt-1 font-semibold underline" onClick={() => setOpen(!open)}>{open ? t('إظهار أقل', 'Show less') : t('إظهار المزيد', 'Show more')}</button>}
+      {r.photos?.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {r.photos.map((u) => <a key={u} href={u} target="_blank" rel="noreferrer"><Img src={u} className="size-20 rounded-xl" /></a>)}
+        </div>
+      )}
       {r.hostReply && <div className="mt-3 rounded-2xl bg-white p-3 text-sm leading-6"><b className="text-ink/60">{t('رد المضيف:', 'Host reply:')}</b> {r.hostReply}</div>}
     </article>
   )

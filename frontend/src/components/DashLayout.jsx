@@ -8,7 +8,7 @@ import { useLang } from '../lib/i18n'
 
 /** Sidebar shell shared by the host, provider and admin dashboards. `links` = [path, icon, ar, en][] */
 export default function DashLayout({ roles, links, title }) {
-  const { user, logout, unread, requireAuth } = useAuth()
+  const { user, logout, unread, requireAuth, acting, stopActing } = useAuth()
   const { t, toggle, ar } = useLang()
   const [open, setOpen] = useState(false)
   const { pathname } = useLocation()
@@ -23,7 +23,7 @@ export default function DashLayout({ roles, links, title }) {
     <nav className="flex h-full flex-col gap-1 p-4">
       <Link to="/" className="mb-6 px-2"><Logo /></Link>
       <div className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-brand-700/60">{title}</div>
-      {links.map(([to, icon, ar, en], i) => (
+      {links.filter(([, , , , perm]) => !perm || !user.staffPermissions || user.staffPermissions.includes(perm)).map(([to, icon, ar, en], i) => (
         <NavLink key={to} to={to} end={i === 0}
           className={({ isActive }) => `relative flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition ${isActive ? 'text-white' : 'text-ink/65 hover:bg-brand-50 hover:text-brand-700'}`}>
           {({ isActive }) => (
@@ -70,6 +70,12 @@ export default function DashLayout({ roles, links, title }) {
             </Link>
           </div>
         </header>
+        {acting && (
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-gold/20 px-4 py-2 text-sm text-amber-900 md:px-8">
+            <span>{t('أنت تدير حساب هذا المضيف كمساعد.', 'You are managing this host account as a co-host.')}</span>
+            <button className="btn-soft btn-sm" onClick={stopActing}>{t('العودة لحسابي', 'Back to my account')}</button>
+          </div>
+        )}
         <main className="p-4 md:p-8">
           <motion.div key={pathname} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
             <Outlet />

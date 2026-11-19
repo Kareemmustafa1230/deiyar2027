@@ -5,8 +5,13 @@ import { Img, PageLoader, RatingPill, Spinner } from '../components/ui'
 import { api, qs } from '../lib/api'
 import { useAuth, useFetch, useToast } from '../lib/store'
 import { useLang } from '../lib/i18n'
+import { hijri } from '../lib/hijri'
+import { CouponBox } from './Growth'
 
 const paymentErrors = {
+  coupon_used_up: ['انتهت استخدامات كود الخصم', 'This promo code is used up'],
+  coupon_invalid: ['كود الخصم غير صحيح', 'Invalid promo code'],
+  coupon_expired: ['انتهت صلاحية كود الخصم', 'Promo code expired'],
   not_available: ['لم تعد هذه التواريخ متاحة', 'Those dates are no longer available'],
   payment_method_unavailable: ['طريقة الدفع هذه غير متاحة حاليًا', 'This payment method is not available right now'],
   email_required: ['أضف بريدك الإلكتروني في حسابك للدفع عبر تابي', 'Add your email to your account to pay with Tabby'],
@@ -20,7 +25,7 @@ export default function Checkout() {
   const checkIn = params.get('checkIn'), checkOut = params.get('checkOut'), guests = +params.get('guests') || 1
   const { data: p } = useFetch(`/api/properties/${id}`, [id])
   const { user, requireAuth } = useAuth()
-  const { t, n, money, date, ar, nightsText } = useLang()
+  const { t, n, money, date, ar, nightsText, lang } = useLang()
   const toast = useToast()
   const nav = useNavigate()
   const [quote, setQuote] = useState(null)
@@ -28,6 +33,7 @@ export default function Checkout() {
   const [notes, setNotes] = useState('')
   const [agree, setAgree] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [coupon, setCoupon] = useState(null)
   const { data: gatewayMethods } = useFetch('/api/payments/methods')
 
   useEffect(() => {
@@ -37,6 +43,7 @@ export default function Checkout() {
 
   if (!p || !quote) return <PageLoader />
   const q = quote.quote
+  const total = coupon ? coupon.total : q.total
 
   const methods = [
     ['Card', CreditCard, t('بطاقة ائتمانية / مدى', 'Credit card / mada'), 'VISA · MC · mada'],
@@ -53,7 +60,7 @@ export default function Checkout() {
     if (!(await requireAuth())) return
     setBusy(true)
     try {
-      const r = await api.post('/api/bookings', { propertyId: id, checkIn, checkOut, guests, paymentMethod: chosen, notes })
+      const r = await api.post('/api/bookings', { propertyId: id, checkIn, checkOut, guests, paymentMethod: chosen, notes, couponCode: coupon?.code })
       if (r.redirectUrl) window.location.assign(r.redirectUrl)
       else nav(`/payment/${r.paymentId}`)
     } catch (e) {
@@ -75,8 +82,8 @@ export default function Checkout() {
           <section className="card p-6">
             <h2 className="text-lg font-semibold">{t('رحلتك', 'Your trip')}</h2>
             <div className="mt-4 grid gap-4 sm:grid-cols-3">
-              <div><div className="text-sm text-ink/50">{t('الدخول', 'Check-in')}</div><div className="font-medium">{date(checkIn)}</div><div className="text-xs text-ink/50">{p.checkInTime}</div></div>
-              <div><div className="text-sm text-ink/50">{t('الخروج', 'Check-out')}</div><div className="font-medium">{date(checkOut)}</div><div className="text-xs text-ink/50">{p.checkOutTime}</div></div>
+              <div><div className="text-sm text-ink/50">{t('الدخول', 'Check-in')}</div><div className="font-medium">{date(checkIn)}</div><div className="text-xs text-ink/50">{hijri(checkIn, lang)} · {p.checkInTime}</div></div>
+              <div><div className="text-sm text-ink/50">{t('الخروج', 'Check-out')}</div><div className="font-medium">{date(checkOut)}</div><div className="text-xs text-ink/50">{hijri(checkOut, lang)} · {p.checkOutTime}</div></div>
               <div><div className="text-sm text-ink/50">{t('الضيوف', 'Guests')}</div><div className="flex items-center gap-1 font-medium"><Users className="size-4" />{guests}</div></div>
             </div>
             {!quote.available && <p className="mt-4 rounded-xl bg-coral/10 p-3 text-sm text-coral">{t('للأسف هذه التواريخ محجوزة، اختر تواريخ أخرى', 'Sorry, these dates are booked')}</p>}
@@ -124,13 +131,15 @@ export default function Checkout() {
             </div>
             <div className="mt-6 space-y-2.5 border-t border-black/5 pt-5 text-sm">
               <div className="flex justify-between"><span className="text-ink/70">{money(q.nightPrice)} × {nightsText(q.nights)}</span><span>{money(q.subtotal)}</span></div>
-              <div className="flex justify-between"><span className="text-ink/70">{t('رسوم الخدمة', 'Service fee')}</span><span>{money(q.serviceFee)}</span></div>
-              <div className="flex justify-between"><span className="text-ink/70">{t('ضريبة القيمة المضافة', 'VAT')}</span><span>{money(q.vat)}</span></div>
+              {coupon && <div className="flex justify-between text-mint"><span>{t('خصم', 'Discount')} {coupon.code}</span><span>−{money(coupon.discount)}</span></div>}
+              <div className="flex justify-between"><span className="text-ink/70">{t('رسوم الخدمة', 'Service fee')}</span><span>{money(coupon ? coupon.serviceFee : q.serviceFee)}</span></div>
+              <div className="flex justify-between"><span className="text-ink/70">{t('ضريبة القيمة المضافة', 'VAT')}</span><span>{money(coupon ? coupon.vat : q.vat)}</span></div>
               {q.deposit > 0 && <div className="flex justify-between"><span className="text-ink/70">{t('التأمين (مسترد)', 'Refundable deposit')}</span><span>{money(q.deposit)}</span></div>}
-              <div className="flex justify-between border-t border-black/10 pt-3 text-lg font-bold"><span>{t('المجموع', 'Total')}</span><span>{money(q.total)}</span></div>
+              <div className="flex justify-between border-t border-black/10 pt-3 text-lg font-bold"><span>{t('المجموع', 'Total')}</span><span>{money(total)}</span></div>
             </div>
+            <div className="mt-4"><CouponBox propertyId={id} checkIn={checkIn} checkOut={checkOut} value={coupon} onChange={setCoupon} /></div>
             <button className="btn-primary mt-6 w-full py-4 text-base" disabled={!agree || busy || !quote.available || !chosen} onClick={pay}>
-              {busy ? <Spinner /> : <Lock className="size-4" />} {t(`ادفع ${money(q.total)}`, `Pay ${money(q.total)}`)}
+              {busy ? <Spinner /> : <Lock className="size-4" />} {t(`ادفع ${money(total)}`, `Pay ${money(total)}`)}
             </button>
             <p className="mt-3 flex items-center justify-center gap-1 text-xs text-ink/50"><BadgeCheck className="size-4 text-mint" />{t('يتأكد حجزك بعد نجاح الدفع', 'Your booking is confirmed once payment succeeds')}</p>
           </div>

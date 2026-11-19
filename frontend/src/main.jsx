@@ -5,6 +5,11 @@ import './index.css'
 import App from './App.jsx'
 import { LangProvider } from './lib/i18n'
 import { AuthProvider, MetaProvider, ToastProvider } from './lib/store'
+import { registerServiceWorker } from './lib/pwa'
+import { initMonitoring } from './lib/monitoring'
+
+initMonitoring()
+registerServiceWorker()
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

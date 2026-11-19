@@ -1,0 +1,28 @@
+# Nightly database backup. Add the Neon connection link as a repository secret named DATABASE_URL
+# (Settings → Secrets and variables → Actions). Each dump is kept as a private workflow artifact for 30 days.
+name: Database backup
+on:
+  schedule:
+    - cron: '0 0 * * *' # 03:00 Saudi time
+  workflow_dispatch:
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install PostgreSQL client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -q && sudo apt-get install -yq postgresql-client-17
+      - name: Dump
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          test -n "$DATABASE_URL" || { echo "DATABASE_URL secret is not set"; exit 1; }
+          /usr/lib/postgresql/17/bin/pg_dump "$DATABASE_URL" --format=custom --no-owner --file=deiyar-$(date +%F).dump
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deiyar-db-${{ github.run_id }}
+          path: '*.dump'
+          retention-days: 30

@@ -15,6 +15,9 @@ const errors = {
   code_expired: ['انتهت صلاحية الرمز، اطلب رمزًا جديدًا', 'Code expired, request a new one'],
   account_disabled: ['هذا الحساب موقوف', 'This account is disabled'],
   terms_required: ['يجب الموافقة على الشروط والأحكام', 'You must accept the terms'],
+  wait: ['انتظر دقيقة قبل طلب رمز جديد', 'Please wait a minute before requesting a new code'],
+  too_many_codes: ['طلبت رموزًا كثيرة، حاول بعد ساعة', 'Too many codes requested, try again in an hour'],
+  otp_send_failed: ['تعذّر إرسال الرمز، حاول مرة أخرى', 'Could not send the code, try again'],
 }
 
 export default function AuthModal() {
@@ -23,7 +26,9 @@ export default function AuthModal() {
   const toast = useToast()
   const [mode, setMode] = useState('login')
   const [step, setStep] = useState('phone')
-  const [form, setForm] = useState({ phone: '', fullName: '', email: '', terms: false })
+  // Invite code from a shared link (?ref=CODE), remembered until sign-up.
+  const [form, setForm] = useState(() => ({ phone: '', fullName: '', email: '', terms: false, referralCode: localStorage.getItem('ref') || '' }))
+  const [channel, setChannel] = useState(null)
   const [code, setCode] = useState(['', '', '', '', '', ''])
   const [devCode, setDevCode] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -59,6 +64,7 @@ export default function AuthModal() {
     try {
       const r = await api.post('/api/auth/send-otp', { phone: form.phone, mode })
       setDevCode(r.devCode)
+      setChannel(r.channel)
       setStep('code'); setTimer(60)
       setTimeout(() => inputs.current[0]?.focus(), 100)
     } catch (e) {
@@ -73,8 +79,9 @@ export default function AuthModal() {
     try {
       const r = await api.post('/api/auth/verify', {
         phone: form.phone, code: digits, fullName: form.fullName, email: form.email || null,
-        role: modal?.role || null, acceptTerms: form.terms,
+        role: modal?.role || null, acceptTerms: form.terms, referralCode: mode === 'register' ? form.referralCode || null : null,
       })
+      if (mode === 'register') localStorage.removeItem('ref')
       setSession(r)
       toast(t(`أهلًا ${r.user.fullName} 👋`, `Welcome ${r.user.fullName} 👋`))
       close(r.user)
@@ -128,6 +135,10 @@ export default function AuthModal() {
                 <div>
                   <label className="label">{t('البريد الإلكتروني', 'Email')}</label>
                   <input className="input" type="email" dir="ltr" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+                </div>
+                <div>
+                  <label className="label">{t('كود الدعوة (اختياري)', 'Invite code (optional)')}</label>
+                  <input className="input uppercase" dir="ltr" value={form.referralCode} onChange={(e) => setForm({ ...form, referralCode: e.target.value.trim() })} />
                 </div>
               </>
             )}
@@ -184,6 +195,7 @@ export default function AuthModal() {
                 />
               ))}
             </div>
+            {channel && <p className="text-center text-sm text-ink/55">{channel === 'whatsapp' ? t('أرسلنا الرمز على واتساب', 'We sent the code on WhatsApp') : t('أرسلنا الرمز برسالة نصية', 'We sent the code by SMS')}</p>}
             {devCode && (
               <p className="rounded-xl bg-gold/15 px-3 py-2 text-center text-sm text-amber-800">
                 {t('وضع التطوير — الرمز:', 'Dev mode — code:')} <b className="tracking-widest">{devCode}</b>

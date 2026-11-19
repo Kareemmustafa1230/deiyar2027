@@ -56,17 +56,26 @@ export function AuthProvider({ children }) {
   const toast = useToast()
   const hubRef = useRef(null)
 
-  const setSession = useCallback(({ token, user }) => {
+  const [acting, setActing] = useState(() => localStorage.getItem('acting') === '1')
+  const setSession = useCallback(({ token, user, acting: isActing }) => {
     localStorage.setItem('token', token)
     localStorage.setItem('user', JSON.stringify(user))
+    if (isActing) localStorage.setItem('acting', '1'); else localStorage.removeItem('acting')
+    setActing(!!isActing)
     setUser(user)
   }, [])
 
   const logout = useCallback(() => {
     localStorage.removeItem('token')
     localStorage.removeItem('user')
+    localStorage.removeItem('acting')
+    setActing(false)
     setUser(null)
   }, [])
+
+  /** Co-host: open the owner's dashboard with a token that acts as them. */
+  const actAs = useCallback(async (hostId) => { setSession(await api.post(`/api/me/act-as/${hostId}`)); }, [setSession])
+  const stopActing = useCallback(async () => { setSession(await api.post('/api/me/act-as/stop')); window.location.assign('/profile') }, [setSession])
 
   const refresh = useCallback(async () => {
     if (!getToken()) return
@@ -116,7 +125,7 @@ export function AuthProvider({ children }) {
   }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <AuthCtx.Provider value={{ user, setSession, logout, refresh, requireAuth, modal, setModal, unread, setUnread }}>
+    <AuthCtx.Provider value={{ user, setSession, logout, refresh, requireAuth, modal, setModal, unread, setUnread, acting, actAs, stopActing }}>
       {children}
     </AuthCtx.Provider>
   )

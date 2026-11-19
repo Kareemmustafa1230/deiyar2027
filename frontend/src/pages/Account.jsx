@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Bell, CalendarClock, CalendarPlus, Camera, Headphones, MapPin, Phone, Receipt, Star, XCircle } from 'lucide-react'
+import { Bell, CalendarClock, CalendarPlus, Camera, FileText, Headphones, ImagePlus, KeyRound, Phone, Receipt, Star, X, XCircle } from 'lucide-react'
 import PropertyCard from '../components/PropertyCard'
 import DateRange from '../components/DateRange'
 import { Counter, Empty, Img, Modal, PageLoader, Spinner, StatusBadge, Tabs } from '../components/ui'
@@ -9,6 +9,8 @@ import { CancelDialog, StatusPill, cancelledBy, verificationStatus } from '../co
 import { api } from '../lib/api'
 import { useAuth, useFetch, useToast } from '../lib/store'
 import { useLang } from '../lib/i18n'
+import { AccountExtras, ArrivalGuide, ContentPage, FaqPage } from './Growth'
+import { hijri } from '../lib/hijri'
 
 const Page = ({ title, subtitle, children, action }) => (
   <div className="mx-auto max-w-6xl px-4 py-8 md:px-6">
@@ -27,6 +29,8 @@ function ReviewForm({ booking, onDone }) {
   const { t } = useLang()
   const toast = useToast()
   const [r, setR] = useState({ overall: 5, accuracy: 5, cleanliness: 5, facilities: 5, hostScore: 5, comment: '' })
+  const [photos, setPhotos] = useState([])
+  const [uploading, setUploading] = useState(false)
   const keys = [['overall', t('التقييم العام', 'Overall')], ['accuracy', t('مصداقية المعلومات', 'Accuracy')], ['cleanliness', t('النظافة', 'Cleanliness')], ['facilities', t('المرافق', 'Facilities')], ['hostScore', t('المضيف', 'Host')]]
   return (
     <div className="space-y-4">
@@ -41,10 +45,22 @@ function ReviewForm({ booking, onDone }) {
         </div>
       ))}
       <textarea className="input min-h-24" placeholder={t('أخبرنا كيف كانت تجربتك…', 'Share your experience…')} value={r.comment} onChange={(e) => setR({ ...r, comment: e.target.value })} />
+      <div className="flex flex-wrap gap-2">
+        {photos.map((u) => (
+          <div key={u} className="relative"><Img src={u} className="size-16 rounded-xl" /><button className="absolute -end-1 -top-1 rounded-full bg-ink p-0.5 text-white" onClick={() => setPhotos(photos.filter((x) => x !== u))}><X className="size-3" /></button></div>
+        ))}
+        {photos.length < 6 && (
+          <label className="grid size-16 cursor-pointer place-items-center rounded-xl border-2 border-dashed border-black/10 text-ink/40 hover:border-brand-400">
+            {uploading ? <Spinner /> : <ImagePlus className="size-5" />}
+            <input type="file" accept="image/*" multiple className="hidden" onChange={async (e) => { setUploading(true); try { const urls = await api.upload([...e.target.files].slice(0, 6 - photos.length)); setPhotos([...photos, ...urls]) } finally { setUploading(false) } }} />
+          </label>
+        )}
+        <span className="self-center text-xs text-ink/45">{t('أضف صورًا من إقامتك (اختياري)', 'Add photos from your stay (optional)')}</span>
+      </div>
       <button className="btn-primary w-full" onClick={async () => {
         // UI uses 5 stars; the platform stores scores out of 10.
         const x = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'number' ? v * 2 : v]))
-        try { await api.post(`/api/bookings/${booking.id}/review`, x); toast(t('شكراً على تقييمك 🌟', 'Thanks for your review 🌟')); onDone() }
+        try { await api.post(`/api/bookings/${booking.id}/review`, { ...x, photos }); toast(t('شكراً على تقييمك 🌟', 'Thanks for your review 🌟')); onDone() }
         catch (e) { toast(e.code === 'already_reviewed' ? t('لقد قيّمت هذا الحجز من قبل', 'Already reviewed') : t('لم يتم الإرسال، حاول مرة أخرى', 'Failed'), 'error') }
       }}>{t('أرسل تقييمك', 'Submit review')}</button>
     </div>
@@ -53,7 +69,7 @@ function ReviewForm({ booking, onDone }) {
 
 export function Bookings() {
   const { data, loading, reload } = useFetch('/api/bookings')
-  const { t, n, money, date, nightsText } = useLang()
+  const { t, n, money, date, nightsText, lang } = useLang()
   const toast = useToast()
   const [tab, setTab] = useState('active')
   const [sel, setSel] = useState(null)
@@ -107,8 +123,8 @@ export function Bookings() {
               </div>
             </div>
             <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
-              <div className="rounded-2xl bg-sand p-3"><div className="text-ink/50">{t('الدخول', 'Check-in')}</div><b>{date(sel.checkIn)}</b> · {sel.property.checkInTime}</div>
-              <div className="rounded-2xl bg-sand p-3"><div className="text-ink/50">{t('الخروج', 'Check-out')}</div><b>{date(sel.checkOut)}</b> · {sel.property.checkOutTime}</div>
+              <div className="rounded-2xl bg-sand p-3"><div className="text-ink/50">{t('الدخول', 'Check-in')}</div><b>{date(sel.checkIn)}</b> · {sel.property.checkInTime}<div className="text-xs text-ink/45">{hijri(sel.checkIn, lang)}</div></div>
+              <div className="rounded-2xl bg-sand p-3"><div className="text-ink/50">{t('الخروج', 'Check-out')}</div><b>{date(sel.checkOut)}</b> · {sel.property.checkOutTime}<div className="text-xs text-ink/45">{hijri(sel.checkOut, lang)}</div></div>
             </div>
             <div className="mt-5 space-y-2 rounded-2xl border border-black/5 p-4 text-sm">
               <div className="mb-1 flex items-center gap-2 font-semibold"><Receipt className="size-4" />{t('المبلغ المدفوع', 'Payment details')}</div>
@@ -136,6 +152,8 @@ export function Bookings() {
             )}
             <div className="mt-5 grid grid-cols-2 gap-2">
               {sel.status === 'PendingPayment' && <Link to={`/payment/${sel.id}`} className="btn-primary btn-sm col-span-2">{t('أكمل الدفع', 'Complete payment')}</Link>}
+              {['Confirmed', 'CheckedIn'].includes(sel.status) && <button className="btn-primary btn-sm col-span-2" onClick={() => setAction('arrival')}><KeyRound className="size-4" />{t('دليل الوصول ورمز الدخول', 'Arrival guide & door code')}</button>}
+              {!['PendingPayment'].includes(sel.status) && <Link to={`/invoice/${sel.id}`} className="btn-ghost btn-sm"><FileText className="size-4" />{t('الفاتورة الضريبية', 'Tax invoice')}</Link>}
               {sel.status === 'Confirmed' && <button className="btn-ghost btn-sm" onClick={() => { setRange({ from: sel.checkIn, to: sel.checkOut }); setAction('change') }}><CalendarClock className="size-4" />{t('تغيير الموعد', 'Change dates')}</button>}
               {['Confirmed', 'CheckedIn'].includes(sel.status) && <button className="btn-ghost btn-sm" onClick={() => setAction('extend')}><CalendarPlus className="size-4" />{t('تمديد الإقامة', 'Extend stay')}</button>}
               {sel.status === 'Confirmed' && <button className="btn-danger btn-sm" onClick={() => setAction('cancel')}><XCircle className="size-4" />{t('إلغاء الحجز', 'Cancel')}</button>}
@@ -163,6 +181,10 @@ export function Bookings() {
         <div className="flex items-center justify-between"><span>{t('كم ليلة تريد إضافتها؟', 'Extra nights')}</span><Counter value={extend} min={1} max={30} onChange={setExtend} /></div>
         <p className="mt-3 text-sm text-ink/60">{t('تُخصم قيمة التمديد بطريقة الدفع نفسها، دون تأمين جديد.', 'Charged to the original payment method, without a new deposit.')}</p>
         <button className="btn-primary mt-5 w-full" disabled={busy} onClick={() => run(() => api.post(`/api/bookings/${sel.id}/extend`, { nights: extend }), t('تم تمديد حجزك', 'Stay extended'))}>{busy && <Spinner />}{t('تمديد', 'Extend')}</button>
+      </Modal>
+
+      <Modal open={action === 'arrival'} onClose={() => setAction(null)} title={t('دليل الوصول', 'Arrival guide')}>
+        {sel && action === 'arrival' && <ArrivalGuide bookingId={sel.id} />}
       </Modal>
 
       <Modal open={action === 'review'} onClose={() => setAction(null)} title={t('قيّم إقامتك', 'Rate your stay')}>
@@ -231,6 +253,7 @@ export function Profile() {
           <button className="btn-primary mt-6" disabled={busy} onClick={save}>{busy && <Spinner />}{t('احفظ التغييرات', 'Save changes')}</button>
         </div>
       </div>
+      <AccountExtras />
     </Page>
   )
 }
@@ -263,14 +286,7 @@ export function Notifications() {
 
 export { Support } from './UserCenter'
 
+/** Site pages are edited by admins (Content in the admin panel); the FAQ has its own list. */
 export function StaticPage({ kind }) {
-  const { t } = useLang()
-  const pages = {
-    about: [t('من نحن', 'About us'), t('ديار منصة سعودية تجمع الباحثين عن إقامة باليوم مع أصحاب الأماكن بطريقة سهلة وآمنة. نؤمن بأن كل رحلة يجب أن تكون ذكرى جميلة، لذلك نختار الأماكن بعناية، ونوفر حجزًا فوريًا ودفعًا آمنًا ودعمًا مستمرًا.', 'Diyar is a Saudi platform connecting guests looking for nightly stays with property owners — simply and safely.')],
-    terms: [t('الشروط والأحكام', 'Terms of use'), t('باستخدامك منصة ديار فإنك توافق على الالتزام بسياسات الحجز والإلغاء الخاصة بكل عقار، وعلى تقديم معلومات صحيحة، واحترام قواعد المنزل التي يحددها المضيف.', 'By using Diyar you agree to each property’s booking & cancellation policies and house rules.')],
-    privacy: [t('سياسة الخصوصية', 'Privacy policy'), t('نحترم خصوصيتك. نستخدم بياناتك فقط لإتمام الحجوزات وتحسين تجربتك، ولا نشاركها مع أطراف ثالثة إلا بما يلزم لإتمام الخدمة.', 'We only use your data to complete bookings and improve your experience.')],
-    faq: [t('الأسئلة الشائعة', 'FAQ'), t('كيف أحجز؟ اختر المكان والتواريخ وادفع بالطريقة التي تناسبك. متى يُسترد التأمين؟ خلال 3–5 أيام عمل بعد المغادرة. هل يمكنني التقسيط؟ نعم، عن طريق تمارا وتابي.', 'How do I book? Pick a stay and dates, then pay. When is the deposit refunded? Within 3–5 business days.')],
-  }
-  const [title, body] = pages[kind]
-  return <Page title={title}><div className="card p-8 leading-8 text-ink/75"><MapPin className="mb-3 size-6 text-brand-600" />{body}</div></Page>
+  return kind === 'faq' ? <FaqPage /> : <ContentPage kind={kind} />
 }

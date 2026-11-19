@@ -143,9 +143,9 @@ export function AdminOffers() {
     <div>
       <DashHeader title={t('العروض والواجهة الرئيسية', 'Offers & home hero')} subtitle={t('تحكم بشرائح الواجهة الرئيسية والعروض المميزة', 'Manage hero slides and featured offers')}
         action={<button className="btn-primary" onClick={() => setEdit({ kind: 'offer', title: '', subtitle: '', imageUrl: '', badge: '', link: '/search', isActive: true, order: 1 })}><Plus className="size-4" />{t('إضافة', 'Add')}</button>} />
-      {['hero', 'offer'].map((k) => (
+      {['hero', 'offer', 'story'].map((k) => (
         <div key={k} className="mb-8">
-          <h2 className="mb-3 font-semibold">{k === 'hero' ? t('شرائح الواجهة (Hero)', 'Hero slides') : t('العروض المميزة', 'Featured offers')}</h2>
+          <h2 className="mb-3 font-semibold">{k === 'hero' ? t('شرائح الواجهة (Hero)', 'Hero slides') : k === 'story' ? t('قصص نجاح المضيفين (العنوان = الاسم، الوصف = الاقتباس، الشارة = الصفة، الرابط = فيديو يوتيوب)', 'Host success stories (title = name, subtitle = quote, badge = role, link = YouTube)') : t('العروض المميزة', 'Featured offers')}</h2>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {data?.filter((o) => o.kind === k).map((o) => (
               <div key={o.id} className={`card overflow-hidden ${!o.isActive ? 'opacity-50' : ''}`}>
@@ -165,7 +165,7 @@ export function AdminOffers() {
       <Modal open={!!edit} onClose={() => setEdit(null)} title={t('العرض', 'Offer')}>
         {edit && (
           <div className="space-y-3">
-            <Select className="input" value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value })}><option value="hero">Hero</option><option value="offer">{t('عرض مميز', 'Offer')}</option></Select>
+            <Select className="input" value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value })}><option value="hero">Hero</option><option value="offer">{t('عرض مميز', 'Offer')}</option><option value="story">{t('قصة نجاح مضيف', 'Host story')}</option></Select>
             <input className="input" placeholder={t('العنوان', 'Title')} value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} />
             <input className="input" placeholder={t('الوصف', 'Subtitle')} value={edit.subtitle} onChange={(e) => setEdit({ ...edit, subtitle: e.target.value })} />
             <input className="input" placeholder={t('الشارة / الموقع', 'Badge / location')} value={edit.badge || ''} onChange={(e) => setEdit({ ...edit, badge: e.target.value })} />
