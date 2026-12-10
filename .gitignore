@@ -26,3 +26,4 @@ publish-win/
 
 # Private uploads (ID documents, permits, claim evidence)
 MyProject.API/App_Data/
+publish-win-*/

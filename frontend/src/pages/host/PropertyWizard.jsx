@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowLeft, ArrowRight, Check, ImagePlus, Link2, Trash2, Star } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, GripVertical, ImagePlus, Link2, Trash2, Star } from 'lucide-react'
 import { PickMap } from '../../components/MapView'
 import { Counter, Icon, Img, PageLoader, Spinner } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -9,6 +9,7 @@ import { FileUpload, errorText } from '../../components/kit'
 import { useMeta, useToast } from '../../lib/store'
 import { useLang, directions, directionKeys } from '../../lib/i18n'
 import Select from '../../components/Select'
+import CancellationPolicyModal, { effectivePolicy, policyText } from '../../components/listing/CancellationPolicyModal'
 
 const blank = {
   title: '', description: '', cityId: '', districtId: '', address: '', lat: null, lng: null, typeId: '', direction: 'North',
@@ -40,9 +41,12 @@ export default function PropertyWizard() {
   const [uploading, setUploading] = useState(false)
   const [urlInput, setUrlInput] = useState('')
   const [req, setReq] = useState(null)
+  const [policyOpen, setPolicyOpen] = useState(false)
   const [permits, setPermits] = useState([])
   const [otherDocs, setOtherDocs] = useState([])
   const [status, setStatus] = useState(null)
+  const [dragFrom, setDragFrom] = useState(null)
+  const [dragOver, setDragOver] = useState(null)
 
   useEffect(() => { api.get('/api/host/requirements').then(setReq).catch(() => setReq({ minImages: 1, permitRequired: true, policies: [] })) }, [])
   useEffect(() => {
@@ -78,6 +82,13 @@ export default function PropertyWizard() {
     !req.permitRequired || permits.length > 0,
   ]
 
+  const moveImage = (from, to) => {
+    if (from == null || to < 0 || to >= f.images.length || from === to) return
+    const next = [...f.images]
+    const [item] = next.splice(from, 1)
+    next.splice(to, 0, item)
+    set({ images: next })
+  }
   const upload = async (files) => {
     setUploading(true)
     try { const urls = await api.upload(files); set({ images: [...f.images, ...urls] }) } finally { setUploading(false) }
@@ -85,19 +96,20 @@ export default function PropertyWizard() {
 
   const submit = async () => {
     setBusy(true)
-    const policy = req.policies.find((p) => p.id == f.cancellationPolicyId)
+    const policy = effectivePolicy(req.policies, f.cancellationPolicyId)
     const body = {
       ...f, cityId: +f.cityId, districtId: +f.districtId, typeId: +f.typeId, deposit: f.deposit ? +f.deposit : null, videoUrl: f.videoUrl || null,
-      cancellationPolicyId: f.cancellationPolicyId ? +f.cancellationPolicyId : null,
+      cancellationPolicyId: policy?.id ?? null,
       // "Free cancellation" badge in search = the chosen policy refunds the guest in full on its earliest rule.
       freeCancellation: !!policy?.rules.some((r) => r.cancelledBy === 'Guest' && r.refundPercent >= 100),
-      cancellationPolicy: policy ? `${policy.nameAr}: ${policySummary(policy, (a) => a)}` : f.cancellationPolicy,
+      cancellationPolicy: policy ? policyText(policy) : f.cancellationPolicy,
       documents: [...permits.map((d) => ({ kind: 'Permit', fileId: d.id })), ...otherDocs.map((d) => ({ kind: d.kind || 'Other', fileId: d.id }))],
     }
     try {
-      if (id) await api.put(`/api/host/properties/${id}`, body)
-      else await api.post('/api/host/properties', body)
-      toast(id ? t('تم حفظ التعديلات. إذا غيّرت الصور أو المستندات أو الموقع فستعود الوحدة إلى المراجعة.', 'Saved. Changing photos, documents or location sends the unit back to review.') : t('تم إرسال وحدتك للمراجعة ✨', 'Submitted for review ✨'))
+      const saved = id ? await api.put(`/api/host/properties/${id}`, body) : await api.post('/api/host/properties', body)
+      toast(!id ? t('تم إرسال وحدتك للمراجعة ✨ ستظهر للضيوف بعد موافقة الإدارة.', 'Submitted for review ✨ It goes live once the admin approves it.')
+        : saved?.status === 'Pending' ? t('تم الحفظ وأُرسلت الوحدة لمراجعة الإدارة، ولن تظهر للضيوف حتى توافق.', 'Saved and sent to the admin for review; hidden from guests until approved.')
+          : t('تم حفظ التعديلات.', 'Changes saved.'))
       nav('/host/properties')
     } catch (e) {
       toast(errorText(e, t), 'error')
@@ -186,17 +198,22 @@ export default function PropertyWizard() {
         {f.deposit != null && <input type="number" className="input mt-3" value={f.deposit} onChange={(e) => set({ deposit: e.target.value })} placeholder={t('مبلغ التأمين', 'Deposit amount')} />}
       </div>
       <div className="md:col-span-2">
-        <label className="label">{t('سياسة الإلغاء (تحددها إدارة ديار)', 'Cancellation policy (set by the platform)')}</label>
-        {req.policies.length === 0 ? <p className="rounded-2xl bg-black/5 p-3 text-sm text-ink/60">{t('لا توجد سياسات إلغاء معتمدة حتى الآن، وستُطبَّق قواعد المنصة الافتراضية.', 'No policies yet; the platform defaults apply.')}</p> : (
-          <div className="grid gap-2">
-            {req.policies.map((p) => (
-              <label key={p.id} className={`flex cursor-pointer gap-3 rounded-2xl border p-3 text-sm ${f.cancellationPolicyId == p.id || (!f.cancellationPolicyId && p.isDefault) ? 'border-brand-500 bg-brand-50' : 'border-black/10 bg-white'}`}>
-                <input type="radio" name="policy" checked={f.cancellationPolicyId == p.id || (!f.cancellationPolicyId && p.isDefault)} onChange={() => set({ cancellationPolicyId: p.id })} />
-                <span><b>{n(p)}</b>{p.isDefault && <span className="ms-2 text-xs text-brand-700">{t('الافتراضية', 'Default')}</span>}<div className="text-xs text-ink/55">{policySummary(p, t)}</div>{p.description && <div className="text-xs text-ink/45">{p.description}</div>}</span>
-              </label>
-            ))}
-          </div>
-        )}
+        <label className="label">{t('سياسة الإلغاء والاسترجاع', 'Cancellation & refund policy')}</label>
+        {req.policies.length === 0 ? <p className="rounded-2xl bg-black/5 p-3 text-sm text-ink/60">{t('لا توجد سياسات إلغاء معتمدة حتى الآن، وستُطبَّق قواعد المنصة الافتراضية.', 'No policies yet; the platform defaults apply.')}</p> : (() => {
+          const current = effectivePolicy(req.policies, f.cancellationPolicyId)
+          return (
+            <div className="flex items-start justify-between gap-3 rounded-2xl border border-black/10 bg-white p-4 text-sm">
+              <div>
+                <b className="text-base">{n(current)}</b>
+                {current.recommendation > 0 && <span className="ms-2 text-xs text-emerald-600">({t('موصى به', 'recommended')})</span>}
+                {current.recommendation < 0 && <span className="ms-2 text-xs text-coral">({t('غير موصى به', 'not recommended')})</span>}
+                <div className="mt-1 leading-6 text-ink/60">{current.description}</div>
+              </div>
+              <button type="button" className="btn-soft btn-sm shrink-0" onClick={() => setPolicyOpen(true)}>{t('تعديل', 'Edit')}</button>
+            </div>
+          )
+        })()}
+        <CancellationPolicyModal open={policyOpen} onClose={() => setPolicyOpen(false)} policies={req.policies} value={f.cancellationPolicyId} onSave={(id) => set({ cancellationPolicyId: id })} />
         <div className="mt-3 flex flex-wrap gap-2">{lk.Policy?.filter((l) => l.nameEn !== 'Free cancellation').map((l) => chip(l))}</div>
       </div>
       <div><label className="label">{t('وقت الدخول', 'Check-in time')}</label><input type="time" className="input" value={f.checkInTime} onChange={(e) => set({ checkInTime: e.target.value })} /></div>
@@ -205,15 +222,25 @@ export default function PropertyWizard() {
 
     <div key="5" className="space-y-6">
       <div>
-        <label className="label">{t('صور المكان (أول صورة هي الغلاف)', 'Photos (first one is the cover)')} — {t(`الحد الأدنى ${req.minImages}`, `minimum ${req.minImages}`)}</label>
+        <label className="label">{t('صور المكان (أول صورة هي الغلاف — اسحب الصورة لتغيير ترتيبها)', 'Photos (first is the cover — drag to reorder)')} — {t(`الحد الأدنى ${req.minImages}`, `minimum ${req.minImages}`)}</label>
         <div className="grid grid-cols-3 gap-3 md:grid-cols-5">
           {f.images.map((src, i) => (
-            <div key={src + i} className="group relative aspect-square overflow-hidden rounded-2xl">
+            <div key={src + i} draggable
+              onDragStart={(e) => { setDragFrom(i); e.dataTransfer.effectAllowed = 'move' }}
+              onDragOver={(e) => { e.preventDefault(); if (dragOver !== i) setDragOver(i) }}
+              onDragLeave={() => setDragOver((o) => (o === i ? null : o))}
+              onDrop={(e) => { e.preventDefault(); moveImage(dragFrom, i); setDragFrom(null); setDragOver(null) }}
+              onDragEnd={() => { setDragFrom(null); setDragOver(null) }}
+              className={`group relative aspect-square cursor-grab overflow-hidden rounded-2xl transition active:cursor-grabbing ${dragFrom === i ? 'opacity-40' : ''} ${dragOver === i && dragFrom !== i ? 'ring-4 ring-brand-500' : ''}`}>
               <Img src={src} className="h-full w-full" />
-              {i === 0 && <span className="absolute start-2 top-2 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold">{t('الغلاف', 'Cover')}</span>}
-              <div className="absolute inset-0 flex items-center justify-center gap-2 bg-black/40 opacity-0 transition group-hover:opacity-100">
+              {i === 0 && <span className="absolute start-2 top-2 z-10 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold">{t('الغلاف', 'Cover')}</span>}
+              <span className="absolute end-2 top-2 z-10 rounded-full bg-white/90 px-1.5 py-0.5 text-[10px] font-bold">{i + 1}</span>
+              <GripVertical className="pointer-events-none absolute bottom-2 start-2 z-10 size-5 text-white drop-shadow" />
+              <div className="absolute inset-0 flex items-center justify-center gap-2 bg-black/40 opacity-0 transition group-hover:opacity-100 [@media(hover:none)]:bg-transparent [@media(hover:none)]:items-end [@media(hover:none)]:pb-2 [@media(hover:none)]:opacity-100">
+                <button type="button" disabled={i === 0} title={t('قبلها', 'Move earlier')} className="rounded-full bg-white p-1.5 disabled:opacity-30" onClick={() => moveImage(i, i - 1)}><ChevronRight className="size-4 ltr:rotate-180" /></button>
                 {i > 0 && <button type="button" className="rounded-full bg-white p-1.5" onClick={() => set({ images: [src, ...f.images.filter((_, k) => k !== i)] })}><Star className="size-4" /></button>}
                 <button type="button" className="rounded-full bg-white p-1.5 text-coral" onClick={() => set({ images: f.images.filter((_, k) => k !== i) })}><Trash2 className="size-4" /></button>
+                <button type="button" disabled={i === f.images.length - 1} title={t('بعدها', 'Move later')} className="rounded-full bg-white p-1.5 disabled:opacity-30" onClick={() => moveImage(i, i + 1)}><ChevronLeft className="size-4 ltr:rotate-180" /></button>
               </div>
             </div>
           ))}

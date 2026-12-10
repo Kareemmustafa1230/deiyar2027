@@ -14,12 +14,19 @@ public enum TicketStatus { Open, Answered, Closed, InProgress, Resolved }
 /// <summary>Admin-managed option lists used by search filters and the add-property wizard.</summary>
 public enum LookupKind { Category, Classification, Amenity, Kitchen, PoolType, BathType, Policy, Capacity, ServiceCategory }
 
+/// <summary>Stored as integers: only append new values.</summary>
+public enum PayoutSchedule { AfterCheckout, Threshold, Weekly }
+
 public class User
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string FullName { get; set; } = "";
     public string Phone { get; set; } = "";
     public string? Email { get; set; }
+    /// <summary>Google account ("sub") linked for one-tap sign-in.</summary>
+    public string? GoogleId { get; set; }
+    /// <summary>Apple account ("sub") linked for Sign in with Apple.</summary>
+    public string? AppleId { get; set; }
     public UserRole Role { get; set; } = UserRole.Guest;
     public string? AvatarUrl { get; set; }
     public string? Address { get; set; }
@@ -41,6 +48,11 @@ public class User
     public string? PayoutBankName { get; set; }
     public string? PayoutAccountName { get; set; }
     public string? PayoutIban { get; set; }
+    /// <summary>When the owner wants their balance sent: after each stay (default), once it reaches PayoutThreshold, or weekly.</summary>
+    public PayoutSchedule PayoutSchedule { get; set; }
+    /// <summary>Last time the payout bank account was added or changed; recent changes are flagged to finance before paying.</summary>
+    public DateTime? PayoutBankUpdatedAt { get; set; }
+    public decimal? PayoutThreshold { get; set; }
     /// <summary>Admins only: comma-separated admin sections this staff member may open. Null = full access (super admin).</summary>
     public string? StaffPermissions { get; set; }
     /// <summary>Shared to invite friends; each side gets a coupon (see ReferralService).</summary>
@@ -64,6 +76,9 @@ public class City
     public string NameAr { get; set; } = "";
     public string NameEn { get; set; } = "";
     public string? ImageUrl { get; set; }
+    /// <summary>Photographer and license, shown on the photo when its license requires credit.</summary>
+    public string? ImageCredit { get; set; }
+    public string? ImageCreditUrl { get; set; }
     public List<District> Districts { get; set; } = [];
 }
 
@@ -142,6 +157,8 @@ public class Property
     public CancellationPolicy? CancellationPolicyRef { get; set; }
     public string? ReviewReason { get; set; }
     public DateTime? SubmittedAt { get; set; }
+    /// <summary>True only when the owner hid the listing themselves; an admin-hidden listing can only come back through admin review.</summary>
+    public bool HiddenByHost { get; set; }
     public DateTime? ReviewedAt { get; set; }
     public Guid? ReviewedById { get; set; }
     /// <summary>Ministry of Tourism licence for short-term rental units (required by law in KSA).</summary>
@@ -152,6 +169,19 @@ public class Property
     public string? WifiName { get; set; }
     public string? WifiPassword { get; set; }
     public string? ArrivalGuide { get; set; }
+    /// <summary>How the guest gets in: SmartLock, Keypad, KeyBox, Reception or HostMeets (null = not set).</summary>
+    public string? CheckInMethod { get; set; }
+    /// <summary>What to do when leaving (keys, rubbish, AC…), shown with the arrival guide.</summary>
+    public string? CheckOutGuide { get; set; }
+    /// <summary>Unit access, shown to the guest with the arrival guide: floor (0 = ground), unit number and photos
+    /// (building, entrance, door; outer + inner door when HasInnerDoor) so the guest finds the place without calling.</summary>
+    public int? AccessFloor { get; set; }
+    public string? AccessUnitNumber { get; set; }
+    public string? AccessBuildingPhoto { get; set; }
+    public string? AccessEntrancePhoto { get; set; }
+    public string? AccessDoorPhoto { get; set; }
+    public bool AccessHasInnerDoor { get; set; }
+    public string? AccessInnerDoorPhoto { get; set; }
     /// <summary>Secret part of the public .ics export link.</summary>
     public string IcalToken { get; set; } = Guid.NewGuid().ToString("N");
     /// <summary>Provider service booked automatically for each check-out (cleaning).</summary>
@@ -169,11 +199,17 @@ public class PropertyImage
     public Guid PropertyId { get; set; }
     public string Url { get; set; } = "";
     public int Order { get; set; }
+    /// <summary>Which part of the place it shows (living, bedroom, kitchen…), for the guest photo tour. Null = not sorted.</summary>
+    public string? Room { get; set; }
+
+    public static readonly string[] Rooms = ["living", "bedroom", "kitchen", "dining", "bathroom", "outdoor", "pool", "entrance", "view", "other"];
 }
 
 public class Booking
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    /// <summary>The owner payout that settled this booking's earnings.</summary>
+    public Guid? PayoutTransferId { get; set; }
     public string Code { get; set; } = "";
     public Guid PropertyId { get; set; }
     public Property? Property { get; set; }
@@ -238,6 +274,8 @@ public class Review
     public List<string> Photos { get; set; } = [];
     public string? HostReply { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    /// <summary>Set when the guest edits the review (allowed for Reviews.EditDays after posting).</summary>
+    public DateTime? UpdatedAt { get; set; }
     public bool IsHidden { get; set; }
     public string? ModerationReason { get; set; }
     public Guid? ModeratedById { get; set; }
@@ -268,6 +306,8 @@ public class Notification
     public string Body { get; set; } = "";
     public string Type { get; set; } = "info";
     public string? Link { get; set; }
+    /// <summary>What it is about, shown as a second line (e.g. the unit's name).</summary>
+    public string? Subject { get; set; }
     public bool IsRead { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
@@ -339,6 +379,15 @@ public class SupportTicket
     public Guid? BookingId { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     public List<TicketMessage> Messages { get; set; } = [];
+}
+
+/// <summary>A conversation the user moved to "past conversations". It comes back to the inbox when a message newer than <see cref="ArchivedAt"/> arrives.</summary>
+public class ConversationArchive
+{
+    public Guid UserId { get; set; }
+    public Guid OtherUserId { get; set; }
+    /// <summary>Time of the conversation's last message when it was archived.</summary>
+    public DateTime ArchivedAt { get; set; }
 }
 
 public class Message

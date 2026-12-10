@@ -48,6 +48,8 @@ function BankInstructions({ payment: p, onSaved }) {
 }
 
 /** Where guests land after a gateway, and where bank-transfer guests find their instructions. */
+const methodNames = { Card: ['بطاقة ائتمانية / مدى', 'card / mada'], ApplePay: ['Apple Pay', 'Apple Pay'], Tamara: ['تمارا', 'Tamara'], Tabby: ['تابي', 'Tabby'] }
+
 export default function PaymentResult() {
   const { id } = useParams()
   const [params] = useSearchParams()
@@ -114,7 +116,7 @@ export function PaymentDemo() {
   }
   if (!payment) return <PageLoader />
   return (
-    <Shell icon={<CreditCard className="size-11" />} tone="bg-gradient-to-br from-gold to-amber-600" title={t('بوابة دفع تجريبية', 'Demo payment gateway')} text={t(`لا يوجد خصم حقيقي. المبلغ ${money(payment.amount)} عن طريق ${payment.method}.`, `No real charge. ${money(payment.amount)} by ${payment.method}.`)}>
+    <Shell icon={<CreditCard className="size-11" />} tone="bg-gradient-to-br from-gold to-amber-600" title={t('بوابة دفع تجريبية', 'Demo payment gateway')} text={t(`لا يوجد خصم حقيقي. المبلغ ${money(payment.amount)} عن طريق ${methodNames[payment.method]?.[0] || payment.method}.`, `No real charge. ${money(payment.amount)} by ${methodNames[payment.method]?.[1] || payment.method}.`)}>
       <div className="mt-8 grid gap-3 sm:grid-cols-2">
         <button type="button" className="btn-primary py-3.5" disabled={busy} onClick={() => finish(true)}>{t('نجاح الدفع', 'Simulate success')}</button>
         <button type="button" className="btn-ghost py-3.5" disabled={busy} onClick={() => finish(false)}>{t('فشل الدفع', 'Simulate failure')}</button>

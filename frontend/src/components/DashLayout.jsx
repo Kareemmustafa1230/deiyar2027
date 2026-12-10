@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Bell, Globe, Home, LogOut, Menu, X } from 'lucide-react'
+import { Globe, Home, LogOut, Menu, X } from 'lucide-react'
 import { Icon, Img, Logo, PageLoader } from './ui'
+import NotificationBell from './NotificationBell'
 import { useAuth } from '../lib/store'
 import { useLang } from '../lib/i18n'
 
 /** Sidebar shell shared by the host, provider and admin dashboards. `links` = [path, icon, ar, en][] */
 export default function DashLayout({ roles, links, title }) {
-  const { user, logout, unread, requireAuth, acting, stopActing } = useAuth()
+  const { user, logout, requireAuth } = useAuth()
   const { t, toggle, ar } = useLang()
   const [open, setOpen] = useState(false)
   const { pathname } = useLocation()
@@ -60,22 +61,13 @@ export default function DashLayout({ roles, links, title }) {
           <button className="rounded-xl p-2 hover:bg-black/5 lg:hidden" onClick={() => setOpen(true)}>{open ? <X /> : <Menu />}</button>
           <div className="ms-auto flex items-center gap-2">
             <button onClick={toggle} className="flex items-center gap-1 rounded-full px-3 py-2 text-sm hover:bg-black/5"><Globe className="size-4" />{t('EN', 'ع')}</button>
-            <Link to="/notifications" className="relative rounded-full p-2 hover:bg-black/5">
-              <Bell className="size-5" />
-              {unread > 0 && <span className="absolute end-1 top-1 size-2 rounded-full bg-coral" />}
-            </Link>
+            <NotificationBell />
             <Link to="/profile" className="flex items-center gap-2 rounded-full bg-white py-1 pe-3 ps-1 shadow-sm">
               <Img src={user.avatarUrl} className="size-8 rounded-full" />
               <span className="hidden text-sm font-medium sm:block">{user.fullName}</span>
             </Link>
           </div>
         </header>
-        {acting && (
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-gold/20 px-4 py-2 text-sm text-amber-900 md:px-8">
-            <span>{t('أنت تدير حساب هذا المضيف كمساعد.', 'You are managing this host account as a co-host.')}</span>
-            <button className="btn-soft btn-sm" onClick={stopActing}>{t('العودة لحسابي', 'Back to my account')}</button>
-          </div>
-        )}
         <main className="p-4 md:p-8">
           <motion.div key={pathname} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
             <Outlet />

@@ -11,8 +11,7 @@ namespace MyProject.API.Services;
 
 public class TokenService(IConfiguration config)
 {
-    /// <param name="actingHost">Co-host token: the member signs in as this owner (checked again on every request).</param>
-    public string Create(User user, Guid? actingHost = null)
+    public string Create(User user)
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(config["Jwt:Key"]!));
         var token = new JwtSecurityToken(
@@ -23,7 +22,6 @@ public class TokenService(IConfiguration config)
                 new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
                 new Claim(ClaimTypes.Name, user.FullName),
                 new Claim(ClaimTypes.Role, user.Role.ToString()),
-                .. actingHost is { } h ? new[] { new Claim("acting_host", h.ToString()) } : [],
             ],
             expires: DateTime.UtcNow.AddDays(30),
             signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
@@ -32,17 +30,18 @@ public class TokenService(IConfiguration config)
 }
 
 /// <summary>Stores a notification and pushes it live over SignalR to the user's group.</summary>
-public class Notifier(AppDb db, IHubContext<NotificationHub> hub, OutboundQueue outbound, WebPushService push)
+public class Notifier(AppDb db, IHubContext<NotificationHub> hub, OutboundQueue outbound, WebPushService push, MobilePushService mobile)
 {
     /// <summary>In-app notification + live SignalR push. Booking and payment updates also go out by WhatsApp/SMS/email and browser push.</summary>
-    public async Task Send(Guid userId, string title, string body, string type = "info", string? link = null, bool? external = null)
+    public async Task Send(Guid userId, string title, string body, string type = "info", string? link = null, bool? external = null, string? subject = null)
     {
-        var n = new Notification { UserId = userId, Title = title, Body = body, Type = type, Link = link };
+        var n = new Notification { UserId = userId, Title = title, Body = body, Type = type, Link = link, Subject = subject };
         db.Notifications.Add(n);
         await db.SaveChangesAsync();
         await hub.Clients.Group(userId.ToString()).SendAsync("notification", n);
         if (external ?? type is "booking" or "payment") outbound.Enqueue(new OutboundMessage(userId, title, body, link, type));
         push.Enqueue(userId, title, body, link);
+        mobile.Enqueue(userId, title, body, link, type);
     }
 }
 
@@ -110,7 +109,7 @@ public class PricingService(AppDb db)
 
     /// <summary>
     /// Price of every night in [from, to). Precedence: the night's own calendar price, then the newest season covering it,
-    /// then the host's standing price for that weekday, then the listing price after its discount. The automatic discounts live at <paramref name="nowUtc"/> (Saudi clock) are added together and applied on top.
+    /// then the host's standing price for that weekday (after the listing discount), then the listing price after its discount. The automatic discounts live at <paramref name="nowUtc"/> (Saudi clock) are added together and applied on top.
     /// </summary>
     public async Task<List<Night>> NightsAsync(Property p, DateOnly from, DateOnly to, DateTime? nowUtc = null)
     {
@@ -125,7 +124,8 @@ public class PricingService(AppDb db)
             decimal price; string source; string? season = null;
             if (custom.TryGetValue(d, out var c)) { price = c; source = "custom"; }
             else if (seasons.FirstOrDefault(s => s.From <= d && s.To >= d && (s.Weekdays.Count == 0 || s.Weekdays.Contains((int)d.DayOfWeek))) is { } s) { price = s.Price; source = "season"; season = s.Name; }
-            else if (weekly.TryGetValue((int)d.DayOfWeek, out var wp)) { price = wp; source = "weekday"; }
+            // Weekday/weekend prices are derived from the listing price, so the listing's own discount (e.g. opening offer) applies to them too.
+            else if (weekly.TryGetValue((int)d.DayOfWeek, out var wp)) { price = Math.Round(wp * (100 - p.DiscountPercent) / 100m, 2); source = "weekday"; }
             else { price = p.EffectivePrice; source = "base"; }
             var (pct, names) = AutoDiscount(rules, d, now);
             list.Add(new Night(d, Math.Round(price * (100 - pct) / 100m, 2), price, source, season, pct, names));

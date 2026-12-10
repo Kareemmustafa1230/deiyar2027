@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  Bell, CalendarCheck, Heart, Globe, LayoutDashboard, LifeBuoy, LogOut, Menu, Plus, Tag, User, X,
+  CalendarCheck, Heart, Globe, LayoutDashboard, LifeBuoy, LogOut, Menu, Plus, Tag, User, X,
   Mail, Phone, Apple, Play,
   MessageSquare,
 } from 'lucide-react'
 import { Icon, Logo, Img } from './ui'
+import NotificationBell from './NotificationBell'
 import { useAuth, useMeta } from '../lib/store'
 import { useLang } from '../lib/i18n'
 
@@ -17,7 +18,7 @@ const XLogo = brand('M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.2-8.3
 const Youtube = brand('M23 7.2a3 3 0 0 0-2.1-2.1C19 4.6 12 4.6 12 4.6s-7 0-8.9.5A3 3 0 0 0 1 7.2 31 31 0 0 0 .5 12a31 31 0 0 0 .5 4.8 3 3 0 0 0 2.1 2.1c1.9.5 8.9.5 8.9.5s7 0 8.9-.5a3 3 0 0 0 2.1-2.1c.4-1.6.5-3.2.5-4.8s-.1-3.2-.5-4.8ZM9.7 15V9l5.8 3-5.8 3Z')
 
 function UserMenu() {
-  const { user, logout, unread } = useAuth()
+  const { user, logout } = useAuth()
   const { t } = useLang()
   const [open, setOpen] = useState(false)
   const ref = useRef()
@@ -33,7 +34,6 @@ function UserMenu() {
     ['/bookings', CalendarCheck, t('حجوزاتي', 'My bookings')],
     ['/favorites', Heart, t('المفضلة', 'Favorites')],
     ['/messages', MessageSquare, t('الرسائل', 'Messages')],
-    ['/notifications', Bell, t('الإشعارات', 'Notifications'), unread],
     ['/profile', User, t('حسابي', 'Profile')],
     ['/support', LifeBuoy, t('الدعم والمساعدة', 'Help & support')],
   ].filter(Boolean)
@@ -43,7 +43,6 @@ function UserMenu() {
         <Menu className="ms-2 size-4" />
         <span className="relative">
           <Img src={user.avatarUrl} className="size-8 rounded-full" />
-          {unread > 0 && <span className="absolute -end-1 -top-1 grid size-4 place-items-center rounded-full bg-coral text-[10px] text-white">{unread}</span>}
         </span>
       </button>
       <AnimatePresence>
@@ -80,6 +79,8 @@ export function Navbar() {
   const [scrolled, setScrolled] = useState(false)
   const [mobile, setMobile] = useState(false)
   const { user, requireAuth } = useAuth()
+  // Hosts go straight to the listing flow; everyone else sees the host landing page first.
+  const addPlaceTo = ['Host', 'Admin'].includes(user?.role) ? '/host/properties/new' : '/host-with-us'
   const { meta } = useMeta()
   const { t, n, toggle } = useLang()
 
@@ -107,14 +108,14 @@ export function Navbar() {
           </NavLink>
         </nav>
         <div className="ms-auto flex items-center gap-2">
-          <Link to="/host-with-us" className={`hidden lg:inline-flex ${linkCls} items-center gap-1`}>
+          <Link to={addPlaceTo} className={`hidden lg:inline-flex ${linkCls} items-center gap-1`}>
             <Plus className="size-4" /> {t('أضف مكانك', 'List your property')}
           </Link>
           <button onClick={toggle} className={`${linkCls} flex items-center gap-1`} aria-label="language">
             <Globe className="size-4" /> {t('EN', 'ع')}
           </button>
           {user ? (
-            <UserMenu />
+            <><NotificationBell className={solid ? 'text-ink' : 'text-white hover:bg-white/10'} /><UserMenu /></>
           ) : (
             <div className="hidden items-center gap-2 sm:flex">
               <button className={linkCls} onClick={() => requireAuth({ mode: 'login' })}>{t('تسجيل الدخول', 'Log in')}</button>
@@ -133,7 +134,7 @@ export function Navbar() {
                   <Icon name={x.icon} className="size-4 text-brand-600" /> {n(x)}
                 </Link>
               ))}
-              <Link to="/host-with-us" className="btn-soft col-span-2">{t('أضف مكانك', 'List your property')}</Link>
+              <Link to={addPlaceTo} className="btn-soft col-span-2">{t('أضف مكانك', 'List your property')}</Link>
               {!user && <button className="btn-primary col-span-2" onClick={() => requireAuth({ mode: 'login' })}>{t('تسجيل الدخول', 'Log in')}</button>}
             </div>
           </motion.div>

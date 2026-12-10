@@ -1,0 +1,62 @@
+# Builds the site + API and publishes it to MonsterASP.NET (deiyar.runasp.net) on every push to main.
+# It can also be started by hand: GitHub → Actions → "Deploy to MonsterASP" → Run workflow.
+#
+# One-time setup (GitHub repo → Settings → Secrets and variables → Actions → New repository secret),
+# values from MonsterASP Control Panel → Websites → your site → Deploy → WebDeploy ("Visual Studio access"):
+#   WEBSITE_NAME          siteXXXX
+#   SERVER_COMPUTER_NAME  https://siteXXXX.siteasp.net:8172
+#   SERVER_USERNAME       siteXXXX
+#   SERVER_PASSWORD       the WebDeploy password
+#
+# What the deploy leaves alone on the server:
+#   - web.config (it holds the server's keys: database, payments, messaging...); change it on the server itself.
+#   - App_Data (Firebase key, private uploads) and wwwroot/uploads (listing photos): they are not in the package,
+#     and files missing from the package are never deleted (target-delete is false).
+name: Deploy to MonsterASP
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-monsterasp
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend packages
+        working-directory: frontend
+        run: npm ci
+
+      - name: Test
+        run: dotnet test MyProject.Tests --configuration Release
+
+      # Also builds the React app into publish/wwwroot (see PublishFrontend in MyProject.API.csproj).
+      - name: Publish
+        run: dotnet publish MyProject.API --configuration Release --output ./publish
+
+      - name: Deploy via WebDeploy
+        uses: rasmusbuchholdt/simply-web-deploy@2.2.0
+        with:
+          website-name: ${{ secrets.WEBSITE_NAME }}
+          server-computer-name: ${{ secrets.SERVER_COMPUTER_NAME }}
+          server-username: ${{ secrets.SERVER_USERNAME }}
+          server-password: ${{ secrets.SERVER_PASSWORD }}
+          target-delete: false
+          skip-files: web.config
+          skip-directory-paths: \App_Data,\wwwroot\uploads,\logs

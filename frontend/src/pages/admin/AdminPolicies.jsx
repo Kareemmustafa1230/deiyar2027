@@ -9,7 +9,7 @@ import { useLang } from '../../lib/i18n'
 import Select from '../../components/Select'
 
 const emptyRule = (by) => ({ cancelledBy: by, minHoursBeforeCheckIn: 0, refundPercent: 0, penaltyPercent: 0, compensationPercent: 0 })
-const emptyPolicy = { nameAr: '', nameEn: '', description: '', isActive: true, isDefault: false, refundServiceFee: false, rules: [] }
+const emptyPolicy = { nameAr: '', nameEn: '', description: '', isActive: true, isDefault: false, refundServiceFee: false, deadlineHour: 12, guestCanCancel: true, recommendation: 0, sortOrder: 0, rules: [] }
 
 function RulesTable({ rules, by, onChange }) {
   const { t } = useLang()
@@ -102,7 +102,7 @@ export function AdminPolicies() {
               <div key={p.id} className="card p-5">
                 <div className="flex items-start justify-between gap-2">
                   <div><b>{p.nameAr}</b> <span className="text-sm text-ink/50">{p.nameEn}</span>
-                    <div className="mt-1 flex flex-wrap gap-1">{p.isDefault && <Pill tone="blue">{t('الافتراضية', 'Default')}</Pill>}{p.isActive ? <Pill tone="green">{t('مفعلة', 'Active')}</Pill> : <Pill>{t('موقوفة', 'Inactive')}</Pill>}<Pill>{t(`${p.properties} وحدة`, `${p.properties} units`)}</Pill>{p.refundServiceFee && <Pill>{t('ترد رسوم الخدمة', 'Refunds fee')}</Pill>}</div></div>
+                    <div className="mt-1 flex flex-wrap gap-1">{p.isDefault && <Pill tone="blue">{t('الافتراضية', 'Default')}</Pill>}{p.isActive ? <Pill tone="green">{t('مفعلة', 'Active')}</Pill> : <Pill>{t('موقوفة', 'Inactive')}</Pill>}<Pill>{t(`${p.properties} وحدة`, `${p.properties} units`)}</Pill>{p.refundServiceFee && <Pill>{t('ترد رسوم الخدمة', 'Refunds fee')}</Pill>}{p.recommendation > 0 && <Pill tone="green">{t('موصى به', 'Recommended')}</Pill>}{p.recommendation < 0 && <Pill tone="red">{t('غير موصى به', 'Not recommended')}</Pill>}{!p.guestCanCancel && <Pill tone="red">{t('الضيف لا يلغي', 'No guest cancel')}</Pill>}<Pill>{p.deadlineHour != null ? t(`المهلة من ${p.deadlineHour}:00 يوم الدخول`, `Deadline from ${p.deadlineHour}:00 on check-in day`) : t('المهلة من وقت الدخول', 'Deadline from check-in time')}</Pill></div></div>
                   <div className="flex gap-1">
                     <button className="btn-ghost btn-sm" onClick={() => { setErr(''); setEdit(structuredClone(p)) }}><Pencil className="size-4" /></button>
                     <button className="btn-ghost btn-sm text-coral" onClick={() => setDel(p)}><Trash2 className="size-4" /></button>
@@ -132,6 +132,21 @@ export function AdminPolicies() {
               <label className="flex items-center gap-2"><input type="checkbox" checked={edit.isDefault} onChange={(e) => setEdit({ ...edit, isDefault: e.target.checked })} />{t('الافتراضية للوحدات بدون سياسة', 'Default for units without a policy')}</label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={edit.refundServiceFee} onChange={(e) => setEdit({ ...edit, refundServiceFee: e.target.checked })} />{t('رد رسوم الخدمة بنفس نسبة الاسترداد', 'Refund the service fee at the same rate')}</label>
             </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="text-xs text-ink/55">{t('تُحسب المهلة من', 'Deadlines count from')}
+                <Select className="input" value={edit.deadlineHour ?? ''} onChange={(e) => setEdit({ ...edit, deadlineHour: e.target.value === '' ? null : +e.target.value })}>
+                  <option value="">{t('وقت الدخول للوحدة', 'The unit check-in time')}</option>
+                  <option value="12">{t('الساعة 12 ظهرًا يوم الدخول', '12:00 noon on check-in day')}</option>
+                </Select>
+              </label>
+              <label className="text-xs text-ink/55">{t('التوصية للمالك', 'Shown to hosts as')}
+                <Select className="input" value={edit.recommendation} onChange={(e) => setEdit({ ...edit, recommendation: +e.target.value })}>
+                  <option value="0">{t('بدون', 'Neutral')}</option><option value="1">{t('موصى به', 'Recommended')}</option><option value="-1">{t('غير موصى به', 'Not recommended')}</option>
+                </Select>
+              </label>
+              <label className="text-xs text-ink/55">{t('الترتيب', 'Order')}<input type="number" className="input" value={edit.sortOrder} onChange={(e) => setEdit({ ...edit, sortOrder: +e.target.value || 0 })} /></label>
+            </div>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!edit.guestCanCancel} onChange={(e) => setEdit({ ...edit, guestCanCancel: !e.target.checked })} />{t('صارمة: الضيف لا يستطيع الإلغاء أو تغيير الموعد', 'Strict: the guest can’t cancel or change dates')}</label>
             <RulesTable rules={edit.rules} by="Guest" onChange={(rules) => setEdit({ ...edit, rules })} />
             <RulesTable rules={edit.rules} by="Host" onChange={(rules) => setEdit({ ...edit, rules })} />
             {err && <p className="text-sm text-coral">{err}</p>}

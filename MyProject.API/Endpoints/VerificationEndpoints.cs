@@ -181,23 +181,7 @@ public static class VerificationEndpoints
             if (u == null || u.DeletedAt != null) return Results.NotFound();
             if (id == p.UserId() || u.Role == UserRole.Admin) return Results.BadRequest(new { error = "cannot_delete_admin" });
             if (string.IsNullOrWhiteSpace(reason)) return Results.BadRequest(new { error = "reason_required" });
-            var today = DateOnly.FromDateTime(DateTime.UtcNow);
-            if (await db.Bookings.AnyAsync(b => (b.GuestId == id || b.Property!.HostId == id) && b.Status != BookingStatus.Cancelled && b.Status != BookingStatus.Completed && b.CheckOut >= today))
-                return Results.Conflict(new { error = "has_active_bookings" });
-            if (await db.Claims.AnyAsync(c => (c.ClaimantId == id || c.RespondentId == id) && c.Status == ClaimStatus.UnderReview))
-                return Results.Conflict(new { error = "has_open_claims" });
-            if (await ledger.Balance(id) != 0) return Results.Conflict(new { error = "has_balance" });
-
-            // Soft delete: wipe personal data and identity documents, keep bookings/ledger rows for the financial history.
-            var docIds = (await db.Verifications.Where(v => v.UserId == id).ToListAsync()).SelectMany(v => v.FileIds).ToList();
-            await files.Delete(docIds);
-            foreach (var v in await db.Verifications.Where(v => v.UserId == id).ToListAsync()) { v.DocumentNumber = "deleted"; v.FileIds = []; }
-            audit.Log("user.delete", "user", id, $"حذف الحساب ({u.FullName}): {reason}");
-            u.FullName = "حساب محذوف"; u.Phone = $"deleted-{u.Id:N}"; u.Email = null; u.AvatarUrl = null; u.Address = null; u.Bio = null; u.BirthDate = null;
-            u.IsActive = false; u.DeletedAt = DateTime.UtcNow; u.DisabledReason = reason;
-            await db.Properties.Where(x => x.HostId == id && x.Status == PropertyStatus.Approved).ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, PropertyStatus.Hidden));
-            await db.SaveChangesAsync();
-            return Results.Ok();
+            return await AccountDeletion.Delete(u, reason, db, files, ledger, audit) is { } error ? Results.Conflict(new { error }) : Results.Ok();
         });
     }
 }

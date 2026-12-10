@@ -1,9 +1,10 @@
 import { useState } from 'react'
+import { Pager } from '../../components/kit'
 import { Megaphone, Pencil, Plus, Trash2 } from 'lucide-react'
 import { DashHeader, Table } from '../../components/DashLayout'
 import { Icon, Img, Modal, PageLoader, StatusBadge, Tabs, Spinner } from '../../components/ui'
 import { api } from '../../lib/api'
-import { useFetch, useMeta, useToast } from '../../lib/store'
+import { useFetch, useMeta, useToast, usePagedTable } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
 import Select from '../../components/Select'
 
@@ -11,8 +12,10 @@ const roleText = { Guest: ['باحث عن عقار', 'Guest'], Host: ['مضيف'
 
 export function AdminServices() {
   const [tab, setTab] = useState('services')
-  const { data: services, reload } = useFetch('/api/admin/services')
-  const { data: jobs } = useFetch('/api/admin/service-bookings')
+  const servicesSt = usePagedTable('/api/admin/services')
+  const jobsSt = usePagedTable('/api/admin/service-bookings')
+  const { data: services, reload } = servicesSt
+  const { data: jobs } = jobsSt
   const { t, money, date } = useLang()
   return (
     <div>
@@ -23,9 +26,13 @@ export function AdminServices() {
           <Table cols={[t('الخدمة', 'Service'), t('التصنيف', 'Category'), t('المقدم', 'Provider'), t('السعر', 'Price'), t('التقييم', 'Rating'), t('الطلبات', 'Orders'), '']} empty="—"
             rows={(services || []).map((s) => [<span className="flex items-center gap-2"><Img src={s.imageUrl} className="size-10 rounded-xl" /><b>{s.title}</b></span>, s.category, s.provider, money(s.price), `⭐ ${s.rating}`, s.bookings,
               <button className={s.isActive ? 'btn-danger btn-sm' : 'btn-soft btn-sm'} onClick={async () => { await api.post(`/api/admin/services/${s.id}/toggle`); reload() }}>{s.isActive ? t('إيقاف', 'Disable') : t('تفعيل', 'Enable')}</button>])} />
-        ) : (
+        ) : null}
+        {tab === 'services' ? <Pager page={servicesSt.page} total={servicesSt.total} pageSize={servicesSt.pageSize} onChange={servicesSt.setPage} /> : (
+          <>
           <Table cols={[t('الخدمة', 'Service'), t('المقدم', 'Provider'), t('المضيف', 'Host'), t('العقار', 'Property'), t('الموعد', 'When'), t('السعر', 'Price'), t('ملاحظة المقدم', 'Provider note'), t('الحالة', 'Status')]} empty="—"
             rows={(jobs || []).map((s) => [s.service, s.provider, s.host, s.property, date(s.scheduledAt), money(s.price), s.providerNote || '—', <StatusBadge status={s.status} />])} />
+            <Pager page={jobsSt.page} total={jobsSt.total} pageSize={jobsSt.pageSize} onChange={jobsSt.setPage} />
+          </>
         )}
       </div>
     </div>

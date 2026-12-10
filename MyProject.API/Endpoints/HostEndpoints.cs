@@ -12,7 +12,9 @@ public record PropertyReq(
     int Pools, int Capacity, decimal PricePerNight, int DiscountPercent, decimal? Deposit, bool FreeCancellation,
     string CancellationPolicy, string CheckInTime, string CheckOutTime, string? VideoUrl, List<string> Images, List<int> LookupIds,
     string? PermitNumber = null, int? CancellationPolicyId = null, List<PropertyDocReq>? Documents = null,
-    string? TourismLicense = null, DateOnly? TourismLicenseExpiry = null);
+    string? TourismLicense = null, DateOnly? TourismLicenseExpiry = null,
+    // Same order as Images: the room each photo shows (null or unknown = not sorted).
+    List<string?>? ImageRooms = null);
 public record PropertyDocReq(PropertyDocumentKind Kind, Guid FileId, string? Note);
 public record GuestRateReq(int Score, string Comment);
 /// <summary>Applies to every night from From to To (inclusive), optionally only on the given weekdays (0 = Sunday).</summary>
@@ -38,7 +40,11 @@ public static class HostEndpoints
         x.FreeCancellation = r.FreeCancellation; x.CancellationPolicy = r.CancellationPolicy;
         x.CheckInTime = r.CheckInTime; x.CheckOutTime = r.CheckOutTime; x.VideoUrl = r.VideoUrl;
         x.Lookups = lookups;
-        x.Images = r.Images.Select((u, i) => new PropertyImage { Url = u, Order = i }).ToList();
+        x.Images = r.Images.Select((u, i) => new PropertyImage
+        {
+            Url = u, Order = i,
+            Room = r.ImageRooms?.ElementAtOrDefault(i) is { } room && PropertyImage.Rooms.Contains(room) ? room : null,
+        }).ToList();
         x.PermitNumber = r.PermitNumber?.Trim();
         x.CancellationPolicyId = r.CancellationPolicyId;
         if (r.TourismLicense != null) { x.TourismLicense = r.TourismLicense.Trim() is { Length: > 0 } t ? t : null; x.TourismLicenseExpiry = r.TourismLicenseExpiry; }
@@ -102,8 +108,8 @@ public static class HostEndpoints
             };
         });
 
-        g.MapGet("/properties", async (ClaimsPrincipal p, AppDb db) =>
-            await db.Properties.Where(x => x.HostId == p.UserId()).OrderByDescending(x => x.CreatedAt).Select(Map.Card).ToListAsync());
+        g.MapGet("/properties", async (HttpContext http, int? page, int? pageSize, ClaimsPrincipal p, AppDb db) =>
+            await (await db.Properties.Where(x => x.HostId == p.UserId()).OrderByDescending(x => x.CreatedAt).Select(Map.Card).Page(http, page, pageSize)).ToListAsync());
 
         // What a listing needs before it can be submitted (set by the admin).
         g.MapGet("/requirements", async (AppDb db, PricingService pricing) => new
@@ -111,8 +117,8 @@ public static class HostEndpoints
             minImages = (int)await pricing.Setting("minPropertyImages", 1),
             permitRequired = await BookingOps.Flag(db, "requirePropertyPermit"),
             tourismLicenseRequired = await BookingOps.Flag(db, "requireTourismLicense"),
-            policies = await db.CancellationPolicies.Where(x => x.IsActive).OrderByDescending(x => x.IsDefault).ThenBy(x => x.NameAr)
-                .Select(x => new { x.Id, x.NameAr, x.NameEn, x.Description, x.IsDefault, rules = x.Rules.OrderBy(r => r.CancelledBy).ThenByDescending(r => r.MinHoursBeforeCheckIn).ToList() }).ToListAsync(),
+            policies = await db.CancellationPolicies.Where(x => x.IsActive).OrderBy(x => x.SortOrder).ThenBy(x => x.NameAr)
+                .Select(x => new { x.Id, x.NameAr, x.NameEn, x.Description, x.IsDefault, x.DeadlineHour, x.GuestCanCancel, x.Recommendation, rules = x.Rules.OrderBy(r => r.CancelledBy).ThenByDescending(r => r.MinHoursBeforeCheckIn).ToList() }).ToListAsync(),
         });
 
         // ---- Unit calendar: nightly prices and closed nights ----
@@ -259,7 +265,7 @@ public static class HostEndpoints
         });
 
         g.MapGet("/properties/review-status", async (ClaimsPrincipal p, AppDb db) =>
-            await db.Properties.Where(x => x.HostId == p.UserId()).Select(x => new { x.Id, x.Status, x.ReviewReason, x.ReviewedAt, docs = x.Documents.Count }).ToListAsync());
+            await db.Properties.Where(x => x.HostId == p.UserId()).Select(x => new { x.Id, x.Status, x.ReviewReason, x.ReviewedAt, x.HiddenByHost, docs = x.Documents.Count }).ToListAsync());
 
         g.MapGet("/properties/{id:guid}", async (Guid id, ClaimsPrincipal p, AppDb db, PrivateFiles files) =>
         {
@@ -270,7 +276,7 @@ public static class HostEndpoints
                 x.Id, x.Code, x.Title, x.Description, x.CityId, x.DistrictId, x.Address, x.Lat, x.Lng, x.TypeId, x.Direction, x.Area,
                 x.Rooms, x.MasterRooms, x.SingleBeds, x.DoubleBeds, x.Bathrooms, x.Pools, x.Capacity, x.PricePerNight, x.DiscountPercent,
                 x.Deposit, x.FreeCancellation, x.CancellationPolicy, x.CheckInTime, x.CheckOutTime, x.VideoUrl, x.Status,
-                images = x.Images.OrderBy(i => i.Order).Select(i => i.Url), lookupIds = x.Lookups.Select(l => l.Id),
+                images = x.Images.OrderBy(i => i.Order).Select(i => i.Url), imageRooms = x.Images.OrderBy(i => i.Order).Select(i => i.Room), lookupIds = x.Lookups.Select(l => l.Id),
                 x.PermitNumber, x.CancellationPolicyId, x.ReviewReason,
                 documents = (await files.Views(x.Documents.Select(d => d.FileId))).Select(f => new { kind = x.Documents.First(d => d.FileId == f.Id).Kind, fileId = f.Id, file = f }),
             });
@@ -297,7 +303,7 @@ public static class HostEndpoints
             // Changes to what the admin verified (photos, documents, location, identity of the unit) send it back to review.
             var material = x.Title != r.Title || x.Address != r.Address || x.TypeId != r.TypeId || x.CityId != r.CityId || x.DistrictId != r.DistrictId
                 || Math.Abs(x.Lat - r.Lat) > 0.0005 || Math.Abs(x.Lng - r.Lng) > 0.0005 || (x.PermitNumber ?? "") != (r.PermitNumber ?? "").Trim()
-                || !x.Images.OrderBy(i => i.Order).Select(i => i.Url).SequenceEqual(r.Images)
+                || !x.Images.Select(i => i.Url).OrderBy(u => u).SequenceEqual(r.Images.OrderBy(u => u)) // reordering alone is not material
                 || !x.Documents.Select(d => d.FileId).OrderBy(g => g).SequenceEqual((r.Documents ?? []).Select(d => d.FileId).OrderBy(g => g));
             db.PropertyImages.RemoveRange(x.Images);
             var keep = (r.Documents ?? []).Select(d => d.FileId).ToHashSet();
@@ -305,11 +311,11 @@ public static class HostEndpoints
             foreach (var d in (r.Documents ?? []).Where(d => !x.Documents.Any(o => o.FileId == d.FileId)))
                 x.Documents.Add(new PropertyDocument { Kind = d.Kind, FileId = d.FileId, Note = d.Note });
             Apply(x, r, await db.Lookups.Where(l => r.LookupIds.Contains(l.Id)).ToListAsync());
-            var resubmit = x.Status == PropertyStatus.Rejected || (material && x.Status is PropertyStatus.Approved or PropertyStatus.Hidden && x.ReviewedById != null);
+            var resubmit = x.Status == PropertyStatus.Rejected || (material && x.Status is PropertyStatus.Approved || material && x.Status is PropertyStatus.Hidden && x.HiddenByHost);
             if (resubmit)
             {
                 audit.Log("property.resubmit", "property", id, x.Status == PropertyStatus.Rejected ? "أعاد المالك الإرسال بعد الرفض" : "تعديل جوهري: عادت للمراجعة");
-                x.Status = PropertyStatus.Pending; x.SubmittedAt = DateTime.UtcNow;
+                x.Status = PropertyStatus.Pending; x.SubmittedAt = DateTime.UtcNow; x.HiddenByHost = false;
             }
             await db.SaveChangesAsync();
             if (resubmit) await NotifyAdmins(db, notify, "وحدة معدّلة بانتظار المراجعة", x);
@@ -324,8 +330,10 @@ public static class HostEndpoints
         {
             var x = await db.Properties.FirstOrDefaultAsync(x => x.Id == id && x.HostId == p.UserId());
             if (x == null) return Results.NotFound();
-            if (x.Status is PropertyStatus.Approved) x.Status = PropertyStatus.Hidden;
-            else if (x.Status is PropertyStatus.Hidden) x.Status = PropertyStatus.Approved;
+            if (x.Status is PropertyStatus.Approved) { x.Status = PropertyStatus.Hidden; x.HiddenByHost = true; }
+            else if (x.Status is PropertyStatus.Hidden && x.HiddenByHost) { x.Status = PropertyStatus.Approved; x.HiddenByHost = false; }
+            else if (x.Status is PropertyStatus.Hidden) return Results.BadRequest(new { error = "hidden_by_admin" });
+            else return Results.BadRequest(new { error = "not_approved" });
             await db.SaveChangesAsync();
             return Results.Ok(new { x.Status });
         });
@@ -341,10 +349,17 @@ public static class HostEndpoints
             return Results.Ok();
         });
 
-        g.MapGet("/bookings", async (string? status, string? q, ClaimsPrincipal p, AppDb db) =>
+        // The host's bookings. Without ?page the whole list comes back (pickers on other pages rely on that);
+        // with ?page it is one page, filtered and sorted on the server, and X-Total-Count holds the full count.
+        //   view=latest   newest bookings first      view=arrivals  active stays not over yet, soonest check-in first
+        //   statuses=Confirmed,Refunded,...  (Refunded = cancelled with money back, Cancelled = without)
+        //   from/to: stays overlapping that range      propertyId: one unit      q: guest name or booking code
+        g.MapGet("/bookings", async (string? status, string? q, string? view, string? statuses, DateOnly? from, DateOnly? to, Guid? propertyId,
+            int? page, int? pageSize, HttpContext http, ClaimsPrincipal p, AppDb db) =>
         {
+            var hostId = p.UserId();
             var today = DateOnly.FromDateTime(DateTime.UtcNow);
-            var list = db.Bookings.Where(b => b.Property!.HostId == p.UserId());
+            var list = db.Bookings.Where(b => b.Property!.HostId == hostId);
             list = status switch
             {
                 "current" => list.Where(b => b.Status != BookingStatus.Cancelled && b.CheckIn <= today && b.CheckOut > today),
@@ -352,8 +367,63 @@ public static class HostEndpoints
                 "past" => list.Where(b => b.CheckOut <= today || b.Status == BookingStatus.Cancelled),
                 _ => list,
             };
-            if (!string.IsNullOrWhiteSpace(q)) list = list.Where(b => EF.Functions.ILike(b.Guest!.FullName, $"%{q}%") || b.Code.Contains(q.ToUpper()));
-            return (await list.WithDetails().OrderByDescending(b => b.CheckIn).ToListAsync()).Select(GuestEndpoints.BookingView);
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var term = q.Trim();
+                list = list.Where(b => EF.Functions.ILike(b.Guest!.FullName, $"%{term}%") || b.Code.Contains(term.ToUpper()));
+            }
+            if (propertyId is { } pid) list = list.Where(b => b.PropertyId == pid);
+            if (from is { } f) list = list.Where(b => b.CheckOut >= f);
+            if (to is { } t) list = list.Where(b => b.CheckIn <= t);
+            var keys = (statuses ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
+            if (keys.Count > 0)
+            {
+                var plain = keys.Where(k => k is not ("Cancelled" or "Refunded")).Select(k => Enum.TryParse<BookingStatus>(k, out var v) ? v : (BookingStatus?)null)
+                    .Where(v => v != null).Select(v => v!.Value).ToList();
+                bool cancelled = keys.Contains("Cancelled"), refunded = keys.Contains("Refunded");
+                list = list.Where(b => plain.Contains(b.Status)
+                    || (cancelled && b.Status == BookingStatus.Cancelled && b.Refund <= 0)
+                    || (refunded && b.Status == BookingStatus.Cancelled && b.Refund > 0));
+            }
+            if (view == "arrivals")
+                list = list.Where(b => (b.Status == BookingStatus.PendingPayment || b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.CheckedIn) && b.CheckOut >= today);
+
+            var ordered = view switch
+            {
+                "latest" => list.OrderByDescending(b => b.CreatedAt).ThenBy(b => b.Id),
+                "arrivals" => list.OrderBy(b => b.CheckIn).ThenBy(b => b.Id),
+                _ => list.OrderByDescending(b => b.CheckIn).ThenBy(b => b.Id),
+            };
+            var rows = await (await ordered.Page(http, page, pageSize)).WithDetails().ToListAsync();
+            var firsts = await HostBookings.FirstStays(db, hostId, rows.Select(b => b.GuestId));
+            return rows.Select(b => GuestEndpoints.BookingView(b, null, firsts.Contains(b.Id)));
+        });
+
+        // One of the host's bookings (the mobile host app opens bookings one at a time).
+        g.MapGet("/bookings/{id:guid}", async (Guid id, ClaimsPrincipal p, AppDb db) =>
+        {
+            var hostId = p.UserId();
+            var b = await db.Bookings.Where(x => x.Id == id && x.Property!.HostId == hostId).WithDetails().FirstOrDefaultAsync();
+            if (b == null) return Results.NotFound();
+            var firsts = await HostBookings.FirstStays(db, hostId, [b.GuestId]);
+            return Results.Ok(GuestEndpoints.BookingView(b, null, firsts.Contains(b.Id)));
+        });
+
+        // Numbers the bookings page shows above the list, worked out over all bookings rather than the loaded page.
+        g.MapGet("/bookings/summary", async (ClaimsPrincipal p, AppDb db) =>
+        {
+            var hostId = p.UserId();
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var upcoming = await db.Bookings
+                .Where(b => b.Property!.HostId == hostId && b.CheckIn >= today
+                    && (b.Status == BookingStatus.PendingPayment || b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.CheckedIn))
+                .Select(b => new { b.Id, b.GuestId }).ToListAsync();
+            var firsts = await HostBookings.FirstStays(db, hostId, upcoming.Select(b => b.GuestId));
+            // Guests in the middle of booking (dates held while they pay).
+            var now = DateTime.UtcNow;
+            var bookingNow = await db.Bookings.CountAsync(b => b.Property!.HostId == hostId && b.Status == BookingStatus.PendingPayment
+                && (b.HoldExpiresAt == null || b.HoldExpiresAt > now));
+            return new { newGuests = upcoming.Count(b => firsts.Contains(b.Id)), bookingNow };
         });
 
         g.MapPost("/bookings/{id:guid}/cancel", async (Guid id, CancelReq req, ClaimsPrincipal p, AppDb db, CancellationService cancellation, LedgerService ledger, Notifier notify, AuditService audit, PaymentService payments) =>
@@ -365,22 +435,41 @@ public static class HostEndpoints
             return await BookingOps.Cancel(b, CancelledBy.Host, p.UserId(), req.Reason, db, cancellation, ledger, notify, payments);
         });
 
-        g.MapPost("/bookings/{id:guid}/rate-guest", async (Guid id, GuestRateReq req, ClaimsPrincipal p, AppDb db) =>
+        // Rates the guest after the stay, or changes the rating within Reviews.EditDays of posting it.
+        g.MapPost("/bookings/{id:guid}/rate-guest", async (Guid id, GuestRateReq req, ClaimsPrincipal p, AppDb db, Notifier notify) =>
         {
-            var b = await db.Bookings.FirstOrDefaultAsync(x => x.Id == id && x.Property!.HostId == p.UserId());
+            var b = await db.Bookings.Include(x => x.Property).FirstOrDefaultAsync(x => x.Id == id && x.Property!.HostId == p.UserId());
             if (b == null) return Results.NotFound();
-            if (b.Status != BookingStatus.Completed) return Results.BadRequest(new { error = "not_completed" });
-            if (await db.GuestRatings.AnyAsync(r => r.BookingId == id)) return Results.Conflict(new { error = "already_rated" });
-            db.GuestRatings.Add(new GuestRating { BookingId = id, HostId = p.UserId(), GuestId = b.GuestId, Score = Math.Clamp(req.Score, 1, 5), Comment = req.Comment?.Trim() ?? "" });
+            if (b.Status is not (BookingStatus.Completed or BookingStatus.CheckedIn)) return Results.BadRequest(new { error = "not_completed" });
+            var existing = await db.GuestRatings.FirstOrDefaultAsync(r => r.BookingId == id);
+            var score = Math.Clamp(req.Score, 1, 5);
+            var comment = req.Comment?.Trim() ?? "";
+            if (existing != null)
+            {
+                if (existing.IsHidden) return Results.BadRequest(new { error = "review_hidden" });
+                if (!Reviews.CanEdit(existing.CreatedAt)) return Results.BadRequest(new { error = "edit_window_closed" });
+                existing.Score = score; existing.Comment = comment; existing.UpdatedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync();
+                return Results.Ok(new { updated = true });
+            }
+            db.GuestRatings.Add(new GuestRating { BookingId = id, HostId = p.UserId(), GuestId = b.GuestId, Score = score, Comment = comment });
             await db.SaveChangesAsync();
-            return Results.Ok();
+            await notify.Send(b.GuestId, "قيّمك المضيف ⭐", $"أضاف مضيف {b.Property!.Title} تقييمه لك. يمكنك رؤيته من حجوزاتي أو حسابي.", "review", "/bookings");
+            return Results.Ok(new { updated = false });
         });
+
+        g.MapGet("/bookings/{id:guid}/guest-rating", async (Guid id, ClaimsPrincipal p, AppDb db) =>
+            await db.GuestRatings.FirstOrDefaultAsync(r => r.BookingId == id && r.HostId == p.UserId()) is { } r
+                ? Results.Ok(new { r.Score, r.Comment, r.CreatedAt, r.UpdatedAt, canEdit = !r.IsHidden && Reviews.CanEdit(r.CreatedAt), editableUntil = Reviews.EditableUntil(r.CreatedAt) })
+                : Results.Ok((object?)null));
 
         // Handover: host confirms the guest received the unit, later marks the stay complete.
         g.MapPost("/bookings/{id:guid}/{action}", async (Guid id, string action, ClaimsPrincipal p, AppDb db, Notifier notify) =>
         {
             var b = await db.Bookings.Include(x => x.Property).FirstOrDefaultAsync(x => x.Id == id && x.Property!.HostId == p.UserId());
             if (b == null) return Results.NotFound();
+            // The unit can't be handed over before the check-in date.
+            if (action == "checkin" && b.CheckIn > Saudi.Today) return Results.BadRequest(new { error = "stay_not_started" });
             switch (action)
             {
                 case "checkin" when b.Status == BookingStatus.Confirmed:
@@ -434,13 +523,15 @@ public static class HostEndpoints
             };
         });
 
-        g.MapGet("/reviews", async (ClaimsPrincipal p, AppDb db) =>
-            await db.Reviews.Where(r => !r.IsHidden && db.Properties.Any(x => x.Id == r.PropertyId && x.HostId == p.UserId()))
+        // filter: pos (8+), mid (6–7), neg (5 or less) out of 10.
+        g.MapGet("/reviews", async (string? filter, HttpContext http, int? page, int? pageSize, ClaimsPrincipal p, AppDb db) =>
+            await (await db.Reviews.Where(r => !r.IsHidden && db.Properties.Any(x => x.Id == r.PropertyId && x.HostId == p.UserId()))
+                .Where(r => filter == "pos" ? r.Overall >= 8 : filter == "neg" ? r.Overall <= 5 : filter == "mid" ? r.Overall > 5 && r.Overall < 8 : true)
                 .OrderByDescending(r => r.CreatedAt).Select(r => new
                 {
                     r.Id, r.Overall, r.Comment, r.HostReply, r.CreatedAt, guest = r.Guest!.FullName,
                     property = db.Properties.Where(x => x.Id == r.PropertyId).Select(x => x.Title).FirstOrDefault(),
-                }).ToListAsync());
+                }).Page(http, page, pageSize)).ToListAsync());
 
         g.MapPost("/reviews/{id:int}/reply", async (int id, ReplyReq req, ClaimsPrincipal p, AppDb db) =>
         {
@@ -452,14 +543,17 @@ public static class HostEndpoints
         });
 
         // ---- Service requests (cleaning, maintenance…) from providers ----
-        g.MapGet("/service-bookings", async (ClaimsPrincipal p, AppDb db) =>
-            await db.ServiceBookings.Where(s => s.HostId == p.UserId()).OrderByDescending(s => s.ScheduledAt).Select(s => new
+        // group: current (still in progress) or past (closed).
+        g.MapGet("/service-bookings", async (string? group, HttpContext http, int? page, int? pageSize, ClaimsPrincipal p, AppDb db) =>
+            await (await db.ServiceBookings.Where(s => s.HostId == p.UserId())
+                .Where(s => group == "current" ? s.Status == ServiceBookingStatus.Pending || s.Status == ServiceBookingStatus.Accepted || s.Status == ServiceBookingStatus.Arrived || s.Status == ServiceBookingStatus.Done
+                    : group == "past" ? s.Status == ServiceBookingStatus.Confirmed || s.Status == ServiceBookingStatus.Rejected || s.Status == ServiceBookingStatus.Cancelled : true).OrderByDescending(s => s.ScheduledAt).Select(s => new
             {
                 s.Id, s.ScheduledAt, s.Price, s.Notes, s.ProviderNote, s.Status, s.Rating, s.Comment,
                 service = new { s.Service!.Id, s.Service.Title, s.Service.ImageUrl },
                 provider = new { s.Service.Provider!.Id, s.Service.Provider.FullName, s.Service.Provider.AvatarUrl, s.Service.Provider.Phone },
                 property = new { s.Property!.Id, s.Property.Title },
-            }).ToListAsync());
+            }).Page(http, page, pageSize)).ToListAsync());
 
         g.MapPost("/service-bookings", async (ServiceBookingReq req, ClaimsPrincipal p, AppDb db, Notifier notify) =>
         {

@@ -8,6 +8,7 @@ namespace MyProject.API.Endpoints;
 public record ClaimItemReq(string Title, string? Description, decimal Amount, List<Guid>? BeforeFileIds, List<Guid>? AfterFileIds);
 public record NewClaimReq(Guid BookingId, string Reason, string Description, List<ClaimItemReq> Items, List<Guid>? DocumentFileIds);
 public record ClaimDecisionReq(bool Approve, decimal? Amount, string Reason);
+public record ClaimMessageReq(string Body, List<Guid>? FileIds, bool RequestInfo = false);
 
 public static class ClaimEndpoints
 {
@@ -43,7 +44,9 @@ public static class ClaimEndpoints
 
     static async Task<object> Detail(CompensationClaim c, AppDb db, PrivateFiles files)
     {
-        var allFiles = await files.Views(c.Evidence.Select(e => e.FileId));
+        var messages = await db.ClaimMessages.Where(m => m.ClaimId == c.Id).OrderBy(m => m.CreatedAt)
+            .Select(m => new { m.Id, m.SenderRole, m.Body, m.FileIds, m.RequestsInfo, m.CreatedAt, sender = m.Sender!.FullName, senderId = m.SenderId }).ToListAsync();
+        var allFiles = await files.Views(c.Evidence.Select(e => e.FileId).Concat(messages.SelectMany(m => m.FileIds)));
         FileView? fileView(Guid id) => allFiles.FirstOrDefault(f => f.Id == id);
         return new
         {
@@ -64,6 +67,8 @@ public static class ClaimEndpoints
                 after = c.Evidence.Where(e => e.ItemId == i.Id && e.Phase == EvidencePhase.After).Select(e => fileView(e.FileId)),
             }),
             documents = c.Evidence.Where(e => e.Phase == EvidencePhase.Document).Select(e => fileView(e.FileId)),
+            evidence = c.Evidence.Select(e => fileView(e.FileId)).Where(f => f != null),
+            messages = messages.Select(m => new { m.Id, m.SenderRole, m.Body, m.RequestsInfo, m.CreatedAt, m.sender, m.senderId, files = m.FileIds.Select(fileView).Where(f => f != null) }),
         };
     }
 
@@ -71,9 +76,31 @@ public static class ClaimEndpoints
         .Include(c => c.Items).Include(c => c.Evidence).Include(c => c.Claimant).Include(c => c.Respondent)
         .Include(c => c.Booking).ThenInclude(b => b!.Property).AsSplitQuery();
 
+    static IQueryable<CompensationClaim> Mine(AppDb db, Guid uid, string? filter)
+    {
+        var q = db.Claims.Where(c => c.ClaimantId == uid || c.RespondentId == uid);
+        return filter switch
+        {
+            "open" => q.Where(c => c.Status == ClaimStatus.UnderReview || c.Status == ClaimStatus.NeedsInfo),
+            "reply" => q.Where(c => c.Status == ClaimStatus.NeedsInfo && c.ClaimantId == uid),
+            "closed" => q.Where(c => c.Status != ClaimStatus.UnderReview && c.Status != ClaimStatus.NeedsInfo),
+            _ => q,
+        };
+    }
+
     public static void MapClaims(this WebApplication app)
     {
         var me = app.MapGroup("/api/claims").RequireAuthorization();
+
+        me.MapGet("/counts", async (ClaimsPrincipal p, AppDb db) =>
+        {
+            var uid = p.UserId();
+            return new
+            {
+                all = await Mine(db, uid, null).CountAsync(), open = await Mine(db, uid, "open").CountAsync(),
+                reply = await Mine(db, uid, "reply").CountAsync(), closed = await Mine(db, uid, "closed").CountAsync(),
+            };
+        });
 
         me.MapGet("/eligibility/{bookingId:guid}", async (Guid bookingId, ClaimsPrincipal p, AppDb db) =>
         {
@@ -83,15 +110,19 @@ public static class ClaimEndpoints
             return e.Role == null ? Results.NotFound() : Results.Ok(e);
         });
 
-        me.MapGet("/", async (ClaimsPrincipal p, AppDb db) =>
+        // filter: open (under review / needs info), reply (needs my answer), closed. Counts per filter: /counts.
+        me.MapGet("/", async (string? filter, HttpContext http, int? page, int? pageSize, ClaimsPrincipal p, AppDb db) =>
         {
             var uid = p.UserId();
-            return await db.Claims.Where(c => c.ClaimantId == uid || c.RespondentId == uid).OrderByDescending(c => c.SubmittedAt).Select(c => new
+            return await (await Mine(db, uid, filter).OrderByDescending(c => c.SubmittedAt).Select(c => new
             {
                 c.Id, c.Code, c.ClaimantRole, c.Reason, c.AmountRequested, c.AmountApproved, c.Status, c.SubmittedAt, c.DecisionReason,
                 mine = c.ClaimantId == uid, booking = c.Booking!.Code, property = c.Booking.Property!.Title,
+                image = c.Booking.Property.Images.OrderBy(i => i.Order).Select(i => i.Url).FirstOrDefault(),
+                evidence = c.Evidence.Count,
+                lastMessage = db.ClaimMessages.Where(m => m.ClaimId == c.Id).OrderByDescending(m => m.CreatedAt).Select(m => new { m.Body, m.SenderRole, m.CreatedAt }).FirstOrDefault(),
                 other = c.ClaimantId == uid ? c.Respondent!.FullName : c.Claimant!.FullName,
-            }).ToListAsync();
+            }).Page(http, page, pageSize)).ToListAsync();
         });
 
         me.MapGet("/{id:guid}", async (Guid id, ClaimsPrincipal p, AppDb db, PrivateFiles files) =>
@@ -114,12 +145,12 @@ public static class ClaimEndpoints
             if (string.IsNullOrWhiteSpace(r.Reason) || string.IsNullOrWhiteSpace(r.Description)) return Results.BadRequest(new { error = "reason_required" });
             if (r.Items is not { Count: > 0 } || r.Items.Any(i => string.IsNullOrWhiteSpace(i.Title) || i.Amount <= 0))
                 return Results.BadRequest(new { error = "items_required" });
-            // Host damage claims: every damaged item needs its own before and after evidence.
-            if (e.Role == ClaimantRole.Host && r.Items.Any(i => i.BeforeFileIds is not { Count: > 0 } || i.AfterFileIds is not { Count: > 0 }))
-                return Results.BadRequest(new { error = "before_after_evidence_required" });
+            // Host damage claims need proof: at least one photo or video.
+            if (e.Role == ClaimantRole.Host && !r.Items.Any(i => (i.BeforeFileIds?.Count ?? 0) + (i.AfterFileIds?.Count ?? 0) > 0) && r.DocumentFileIds is not { Count: > 0 })
+                return Results.BadRequest(new { error = "evidence_required" });
             var allFiles = r.Items.SelectMany(i => (i.BeforeFileIds ?? []).Concat(i.AfterFileIds ?? [])).Concat(r.DocumentFileIds ?? []).ToList();
             if (!await files.OwnsAll(allFiles, uid)) return Results.BadRequest(new { error = "invalid_files" });
-            if (await db.Claims.AnyAsync(c => c.BookingId == b.Id && c.ClaimantId == uid && c.Status == ClaimStatus.UnderReview))
+            if (await db.Claims.AnyAsync(c => c.BookingId == b.Id && c.ClaimantId == uid && (c.Status == ClaimStatus.UnderReview || c.Status == ClaimStatus.NeedsInfo)))
                 return Results.Conflict(new { error = "claim_already_open" });
 
             var claim = new CompensationClaim
@@ -148,6 +179,27 @@ public static class ClaimEndpoints
             return Results.Ok(new { claim.Id, claim.Code });
         });
 
+        // Follow-up on a claim: the claimant answers the platform's questions (and can add photos/videos); the other party can respond.
+        me.MapPost("/{id:guid}/messages", async (Guid id, ClaimMessageReq r, ClaimsPrincipal p, AppDb db, PrivateFiles files, Notifier notify) =>
+        {
+            var uid = p.UserId();
+            var c = await db.Claims.FirstOrDefaultAsync(x => x.Id == id && (x.ClaimantId == uid || x.RespondentId == uid));
+            if (c == null) return Results.NotFound();
+            if (c.Status is not (ClaimStatus.UnderReview or ClaimStatus.NeedsInfo)) return Results.BadRequest(new { error = "already_decided" });
+            var fileIds = r.FileIds ?? [];
+            if (string.IsNullOrWhiteSpace(r.Body) && fileIds.Count == 0) return Results.BadRequest(new { error = "message_required" });
+            if (fileIds.Count > 20 || !await files.OwnsAll(fileIds, uid)) return Results.BadRequest(new { error = "invalid_files" });
+            var role = c.ClaimantId == uid ? "Claimant" : "Respondent";
+            db.ClaimMessages.Add(new ClaimMessage { ClaimId = id, SenderId = uid, SenderRole = role, Body = (r.Body ?? "").Trim()[..Math.Min((r.Body ?? "").Trim().Length, 4000)], FileIds = fileIds });
+            // New proof from the claimant joins the claim's evidence so reviewers see it in one place.
+            if (role == "Claimant") foreach (var f in fileIds) db.ClaimEvidence.Add(new ClaimEvidence { ClaimId = id, Phase = EvidencePhase.Document, FileId = f, Caption = "مرفق في الرد" });
+            if (role == "Claimant" && c.Status == ClaimStatus.NeedsInfo) c.Status = ClaimStatus.UnderReview;
+            await db.SaveChangesAsync();
+            foreach (var admin in await db.Users.Where(u => u.Role == UserRole.Admin && u.IsActive).Select(u => u.Id).ToListAsync())
+                await notify.Send(admin, $"رد جديد على طلب التعويض {c.Code}", (r.Body ?? "").Length > 80 ? r.Body![..80] + "…" : r.Body ?? "مرفقات جديدة", "claim", $"/admin/claims?id={c.Id}", external: false);
+            return Results.Ok(new { c.Status });
+        });
+
         // ---------- Admin ----------
         var g = app.MapGroup("/api/admin/claims").RequireAuthorization(pol => pol.RequireRole("Admin"));
 
@@ -159,9 +211,10 @@ public static class ClaimEndpoints
             if (!string.IsNullOrWhiteSpace(q))
                 c = c.Where(x => x.Code.Contains(q.ToUpper()) || x.Booking!.Code.Contains(q.ToUpper()) || EF.Functions.ILike(x.Claimant!.FullName, $"%{q}%") || EF.Functions.ILike(x.Respondent!.FullName, $"%{q}%"));
             var counts = await db.Claims.GroupBy(x => x.Status).Select(x => new { status = x.Key, count = x.Count() }).ToListAsync();
-            var result = await c.OrderBy(x => x.Status != ClaimStatus.UnderReview).ThenByDescending(x => x.SubmittedAt).Select(x => new
+            var result = await c.OrderBy(x => x.Status != ClaimStatus.UnderReview && x.Status != ClaimStatus.NeedsInfo).ThenByDescending(x => x.SubmittedAt).Select(x => new
             {
                 x.Id, x.Code, x.ClaimantRole, x.Reason, x.AmountRequested, x.AmountApproved, x.Status, x.SubmittedAt, x.BookingEndAt, x.DeadlineAt,
+                lastFromUser = db.ClaimMessages.Where(m => m.ClaimId == x.Id).OrderByDescending(m => m.CreatedAt).Select(m => m.SenderRole != "Admin").FirstOrDefault(),
                 claimant = x.Claimant!.FullName, respondent = x.Respondent!.FullName, booking = x.Booking!.Code, property = x.Booking.Property!.Title,
                 evidence = x.Evidence.Count,
             }).Page(page, pageSize);
@@ -178,11 +231,31 @@ public static class ClaimEndpoints
             return Results.Ok(new { claim = await Detail(c, db, files), history, previousAgainst });
         });
 
+        // The platform writes to the claimant (optionally asking for more information) or to the other party.
+        g.MapPost("/{id:guid}/messages", async (Guid id, ClaimMessageReq r, string? to, ClaimsPrincipal p, AppDb db, AuditService audit, Notifier notify) =>
+        {
+            var c = await db.Claims.FirstOrDefaultAsync(x => x.Id == id);
+            if (c == null) return Results.NotFound();
+            if (string.IsNullOrWhiteSpace(r.Body)) return Results.BadRequest(new { error = "message_required" });
+            if (c.Status is not (ClaimStatus.UnderReview or ClaimStatus.NeedsInfo)) return Results.BadRequest(new { error = "already_decided" });
+            db.ClaimMessages.Add(new ClaimMessage { ClaimId = id, SenderId = p.UserId(), SenderRole = "Admin", Body = r.Body.Trim(), RequestsInfo = r.RequestInfo });
+            if (r.RequestInfo) c.Status = ClaimStatus.NeedsInfo;
+            audit.Log(r.RequestInfo ? "claim.request_info" : "claim.message", "claim", id, r.Body.Trim().Length > 120 ? r.Body.Trim()[..120] + "…" : r.Body.Trim());
+            await db.SaveChangesAsync();
+            // The host follows claims from the dashboard, the guest from their account.
+            bool isHost(Guid u) => (u == c.ClaimantId) == (c.ClaimantRole == ClaimantRole.Host);
+            string link(Guid u) => (isHost(u) ? "/host/claims?id=" : "/claims?id=") + c.Id;
+            var title = r.RequestInfo ? $"مطلوب معلومات إضافية لطلب التعويض {c.Code}" : $"رسالة جديدة بخصوص طلب التعويض {c.Code}";
+            var targets = to switch { "respondent" => new[] { c.RespondentId }, "both" => new[] { c.ClaimantId, c.RespondentId }, _ => new[] { c.ClaimantId } };
+            foreach (var u in targets) await notify.Send(u, title, r.Body.Trim(), "claim", link(u));
+            return Results.Ok(new { c.Status });
+        });
+
         g.MapPost("/{id:guid}/decision", async (Guid id, ClaimDecisionReq r, ClaimsPrincipal p, AppDb db, LedgerService ledger, AuditService audit, Notifier notify) =>
         {
             var c = await db.Claims.Include(x => x.Booking).FirstOrDefaultAsync(x => x.Id == id);
             if (c == null) return Results.NotFound();
-            if (c.Status != ClaimStatus.UnderReview) return Results.BadRequest(new { error = "already_decided" });
+            if (c.Status is not (ClaimStatus.UnderReview or ClaimStatus.NeedsInfo)) return Results.BadRequest(new { error = "already_decided" });
             if (string.IsNullOrWhiteSpace(r.Reason)) return Results.BadRequest(new { error = "reason_required" });
             var actor = p.UserId();
             if (r.Approve)
@@ -197,7 +270,8 @@ public static class ClaimEndpoints
             }
             else c.Status = ClaimStatus.Rejected;
             c.DecisionReason = r.Reason.Trim(); c.DecidedById = actor; c.DecidedAt = DateTime.UtcNow;
-            audit.Log($"claim.{c.Status.ToString().ToLowerInvariant()}", "claim", id, $"{c.Code}: {c.Status} {(c.AmountApproved is { } a ? $"{a:0.##} ر.س" : "")} — {r.Reason}");
+            var statusAr = c.Status switch { ClaimStatus.Approved => "قبول كامل", ClaimStatus.PartiallyApproved => "قبول جزئي", _ => "رفض" };
+            audit.Log($"claim.{c.Status.ToString().ToLowerInvariant()}", "claim", id, $"{c.Code}: {statusAr} {(c.AmountApproved is { } a ? $"{a:0.##} ر.س" : "")} — {r.Reason}");
             await db.SaveChangesAsync();
             var text = r.Approve ? $"تمت الموافقة على {c.AmountApproved:0.##} ر.س. {r.Reason}" : $"تم رفض الطلب: {r.Reason}";
             await notify.Send(c.ClaimantId, $"قرار طلب التعويض {c.Code}", text, "claim", c.ClaimantRole == ClaimantRole.Host ? "/host/claims" : "/claims");

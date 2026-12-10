@@ -55,7 +55,7 @@ public class WebPushWorker(WebPushService push, IServiceScopeFactory scopes, ICo
                 }
                 await db.SaveChangesAsync(stoppingToken);
             }
-            catch (Exception e) when (e is not OperationCanceledException) { log.LogError(e, "Push worker error"); }
+            catch (Exception e) when (!stoppingToken.IsCancellationRequested) { log.LogError(e, "Push worker error"); }
         }
     }
 }

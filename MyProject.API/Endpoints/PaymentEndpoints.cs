@@ -103,16 +103,25 @@ public static class PaymentEndpoints
 
         var admin = app.MapGroup("/api/admin/payments").RequireAuthorization(pol => pol.RequireRole("Admin"));
 
-        admin.MapGet("/", async (HttpContext http, AppDb db, PaymentService payments, IOptions<PaymentOptions> options) =>
+        // Which gateway is ready, in test or live mode, and which key is still missing.
+        admin.MapGet("/gateways", (PaymentService payments) => payments.Gateways());
+
+        admin.MapGet("/", async (HttpContext http, int? page, int? pageSize, AppDb db, PaymentService payments, IOptions<PaymentOptions> options) =>
         {
             var site = BaseUrl(http, options).TrimEnd('/');
             object Gateway(string key, string name, string methods, bool linked, string[] settings) =>
                 new { key, name, methods, linked, webhookUrl = key == PaymentService.BankProvider ? null : $"{site}/api/payments/webhook/{key}", settings };
-            var rows = await db.Payments.Include(p => p.Booking).ThenInclude(b => b!.Guest).OrderByDescending(p => p.CreatedAt).Take(AdminListSize).ToListAsync();
+            // Without ?page the latest AdminListSize payments, as before; with it one page and the total.
+            var size = Math.Clamp(pageSize ?? 20, 1, 100);
+            var all = db.Payments.OrderByDescending(p => p.CreatedAt).ThenBy(p => p.Id);
+            var total = await db.Payments.CountAsync();
+            var rows = await (page is { } pg ? all.Skip((Math.Max(pg, 1) - 1) * size).Take(size) : all.Take(AdminListSize))
+                .Include(p => p.Booking).ThenInclude(b => b!.Guest).ToListAsync();
             return new
             {
                 demo = payments.DemoActive,
                 publicBaseUrl = options.Value.PublicBaseUrl,
+                total,
                 gateways = new[]
                 {
                     Gateway("moyasar", "Moyasar", "بطاقة، مدى، Apple Pay", payments.Linked("moyasar") != null, ["Payments__Moyasar__SecretKey"]),

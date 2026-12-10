@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   BadgeCheck, BedDouble, Bath, CalendarDays, ChevronLeft, ChevronRight, Clock, Compass, Grid3x3, Hash, Info, MapPin,
@@ -213,6 +213,8 @@ export default function Property() {
   const [video, setVideo] = useState(false)
   const [sharing, setSharing] = useState(false)
   const stay = useRef({})
+  // Dates/guests carried in the link (from search, a shared link, or back from checkout).
+  const [params] = useSearchParams()
   const rememberStay = useCallback((value) => { stay.current = value }, [])
 
   const groups = useMemo(() => {
@@ -329,7 +331,7 @@ export default function Property() {
           </section>
         </div>
 
-        <div><BookingCard p={p} onBook={book} onStayChange={rememberStay} /></div>
+        <div><BookingCard p={p} onBook={book} onStayChange={rememberStay} initial={{ from: params.get('checkIn'), to: params.get('checkOut'), guests: +params.get('guests') || 1 }} /></div>
       </div>
 
       <div className="min-w-0">

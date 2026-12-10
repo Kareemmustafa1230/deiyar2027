@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
+import { Pager } from '../../components/kit'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Check, CheckCheck, MapPin, Navigation, Pencil, Phone, Plus, Star, Trash2, X } from 'lucide-react'
 import { DashHeader, Table } from '../../components/DashLayout'
 import { ChartTip, RevenueChart } from '../host/HostPages'
 import { Confirm, Empty, Img, Modal, PageLoader, StatCard, StatusBadge, Stars, Tabs, Spinner } from '../../components/ui'
 import { api, qs } from '../../lib/api'
-import { useFetch, useMeta, useToast } from '../../lib/store'
+import { useFetch, useMeta, useToast, usePagedTable } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
 import Select from '../../components/Select'
 
@@ -80,7 +81,8 @@ export function ProviderHome() {
 
 export function ProviderBookings() {
   const [tab, setTab] = useState('pending')
-  const { data, loading, reload } = useFetch('/api/provider/bookings' + qs({ status: tab }), [tab])
+  const bookingsSt = usePagedTable('/api/provider/bookings' + qs({ status: tab }))
+  const { data, loading, reload } = bookingsSt
   const { t, money, date, time } = useLang()
   const toast = useToast()
   const [note, setNote] = useState(null) // { item, action }
@@ -124,6 +126,7 @@ export function ProviderBookings() {
             </div>
           </div>
         ))}
+        <Pager page={bookingsSt.page} total={bookingsSt.total} pageSize={bookingsSt.pageSize} onChange={bookingsSt.setPage} />
       </div>
       <Modal open={!!note} onClose={() => setNote(null)} title={note?.action === 'accept' ? t('اقبل الطلب', 'Accept request') : t('ارفض الطلب', 'Reject request')}>
         <label className="label">{note?.action === 'accept' ? t('ملاحظة خاصة (تظهر لك فقط)', 'Private note (only you see it)') : t('سبب الرفض (يظهر للإدارة)', 'Reason (reviewed by admins)')}</label>
@@ -137,7 +140,8 @@ export function ProviderBookings() {
 const blankService = { categoryId: '', title: '', description: '', price: 200, durationMinutes: 60, imageUrl: '', isActive: true }
 
 export function ProviderServices() {
-  const { data, loading, reload } = useFetch('/api/provider/services')
+  const servicesSt = usePagedTable('/api/provider/services', 12)
+  const { data, loading, reload } = servicesSt
   const { meta } = useMeta()
   const { t, n, money } = useLang()
   const toast = useToast()
@@ -154,7 +158,7 @@ export function ProviderServices() {
     } finally { setBusy(false) }
   }
 
-  if (loading) return <PageLoader />
+  if (loading && !data) return <PageLoader />
   return (
     <div>
       <DashHeader title={t('خدماتي', 'My services')} action={<button className="btn-primary" onClick={() => setEdit({ ...blankService, categoryId: meta?.lookups.ServiceCategory?.[0]?.id })}><Plus className="size-4" />{t('خدمة جديدة', 'New service')}</button>} />
@@ -179,6 +183,7 @@ export function ProviderServices() {
           ))}
         </div>
       )}
+      <Pager page={servicesSt.page} total={servicesSt.total} pageSize={servicesSt.pageSize} onChange={servicesSt.setPage} />
       <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? t('عدّل الخدمة', 'Edit service') : t('خدمة جديدة', 'New service')}>
         {edit && (
           <div className="space-y-3">

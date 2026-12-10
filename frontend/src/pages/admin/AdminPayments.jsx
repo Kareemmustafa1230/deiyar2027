@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { CheckCircle2, CircleDashed, X } from 'lucide-react'
 import { DashHeader, Table } from '../../components/DashLayout'
 import { Confirm } from '../../components/ui'
-import { Loadable, Pill, ReasonModal, errorText } from '../../components/kit'
+import { Loadable, Pager, Pill, ReasonModal, errorText } from '../../components/kit'
 import { api } from '../../lib/api'
 import { useFetch, useToast } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
@@ -36,7 +36,8 @@ function GatewayCard({ gateway: g }) {
 export function AdminPayments() {
   const { t, money, date, time } = useLang()
   const toast = useToast()
-  const st = useFetch('/api/admin/payments')
+  const [page, setPage] = useState(1)
+  const st = useFetch(`/api/admin/payments?page=${page}&pageSize=20`, [page])
   const [approve, setApprove] = useState(null)
   const [reject, setReject] = useState(null)
   const decide = async (id, approved, reason) => {
@@ -68,6 +69,7 @@ export function AdminPayments() {
                   </span>
                 ) : null,
               ])} />
+            <Pager page={page} total={d.total} pageSize={20} onChange={setPage} />
           </div>
         )}
       </Loadable>

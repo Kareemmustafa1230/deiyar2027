@@ -213,7 +213,7 @@ public class OutboundWorker(OutboundQueue queue, IServiceScopeFactory scopes, IC
                 if (On("notify.email") && user.Email is { Length: > 0 } email && !email.EndsWith(".test"))
                     await scope.ServiceProvider.GetRequiredService<EmailSender>().Send(email, m.Title, EmailSender.Wrap(m.Title, m.Body, link));
             }
-            catch (Exception e) when (e is not OperationCanceledException) { log.LogError(e, "Outbound message failed"); }
+            catch (Exception e) when (!stoppingToken.IsCancellationRequested) { log.LogError(e, "Outbound message failed"); }
         }
     }
 }

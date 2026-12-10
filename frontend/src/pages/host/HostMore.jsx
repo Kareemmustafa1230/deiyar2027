@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
+import { Pager } from '../../components/kit'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { CalendarClock, Clock, Download, FileText, Printer, Search, Star, User, XCircle } from 'lucide-react'
 import { DashHeader, Table } from '../../components/DashLayout'
 import { ChartTip } from './HostPages'
 import { Confirm, Empty, Img, Modal, PageLoader, StatCard, StatusBadge, Stars, Tabs, Spinner } from '../../components/ui'
 import { api, qs } from '../../lib/api'
-import { useFetch, useMeta, useToast } from '../../lib/store'
+import { useFetch, useMeta, useToast, usePagedTable } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
 import Select from '../../components/Select'
 import { Chat } from '../Messages'
@@ -59,23 +60,27 @@ export function HostServices() {
   const [tab, setTab] = useState('catalog')
   const [cat, setCat] = useState('')
   const [q, setQ] = useState('')
-  const { data: services } = useFetch('/api/services' + qs({ categoryId: cat, q }), [cat, q])
-  const { data: providers } = useFetch('/api/providers')
-  const { data: mine, reload } = useFetch('/api/host/service-bookings')
+  const [sort, setSort] = useState('rating')
+  const servicesSt = usePagedTable('/api/services' + qs({ categoryId: cat, q }), 12)
+  const providersSt = usePagedTable('/api/providers' + qs({ sort }), 12)
+  const currentSt = usePagedTable('/api/host/service-bookings?group=current')
+  const pastSt = usePagedTable('/api/host/service-bookings?group=past')
+  const services = servicesSt.data
+  const providers = providersSt.data
+  const reload = () => { currentSt.reload(); pastSt.reload() }
   const [booking, setBooking] = useState(null)
   const [provider, setProvider] = useState(null)
   const [rate, setRate] = useState(null)
   const [cancel, setCancel] = useState(null)
-  const [sort, setSort] = useState('rating')
 
   const openProvider = async (id) => setProvider(await api.get(`/api/providers/${id}`))
-  const current = mine?.filter((s) => ['Pending', 'Accepted', 'Arrived', 'Done'].includes(s.status)) || []
-  const past = mine?.filter((s) => ['Confirmed', 'Rejected', 'Cancelled'].includes(s.status)) || []
+  const current = currentSt.data || []
+  const past = pastSt.data || []
 
   return (
     <div>
       <DashHeader title={t('اطلب خدمات', 'Services')} subtitle={t('تنظيف، صيانة، مسابح، تصوير وغيرها لأماكنك', 'Cleaning, maintenance, pools, photography and more')} />
-      <Tabs value={tab} onChange={setTab} tabs={[['catalog', t('الخدمات', 'Services')], ['providers', t('مقدمو الخدمات', 'Providers')], ['current', t(`الحالية (${current.length})`, `Current (${current.length})`)], ['past', t('السابقة', 'Past')]]} />
+      <Tabs value={tab} onChange={setTab} tabs={[['catalog', t('الخدمات', 'Services')], ['providers', t('مقدمو الخدمات', 'Providers')], ['current', t(`الحالية (${currentSt.total})`, `Current (${currentSt.total})`)], ['past', t('السابقة', 'Past')]]} />
 
       {tab === 'catalog' && (
         <>
@@ -101,6 +106,7 @@ export function HostServices() {
               </div>
             ))}
           </div>
+          <Pager page={servicesSt.page} total={servicesSt.total} pageSize={servicesSt.pageSize} onChange={servicesSt.setPage} />
         </>
       )}
 
@@ -111,7 +117,7 @@ export function HostServices() {
             <button className={`chip ${sort === 'reviews' ? 'chip-on' : ''}`} onClick={() => setSort('reviews')}>{t('الأكثر تقييمات', 'Most reviewed')}</button>
           </div>
           <div className="mt-5 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-            {[...(providers || [])].sort((a, b) => b[sort] - a[sort]).map((p) => (
+            {(providers || []).map((p) => (
               <button key={p.id} onClick={() => openProvider(p.id)} className="card flex items-center gap-4 p-5 text-start transition hover:-translate-y-1 hover:shadow-float">
                 <Img src={p.avatarUrl} className="size-16 rounded-2xl" />
                 <div className="min-w-0">
@@ -122,6 +128,7 @@ export function HostServices() {
               </button>
             ))}
           </div>
+          <Pager page={providersSt.page} total={providersSt.total} pageSize={providersSt.pageSize} onChange={providersSt.setPage} />
         </>
       )}
 
@@ -142,10 +149,11 @@ export function HostServices() {
                 {s.status === 'Done' && <button className="btn-primary btn-sm" onClick={() => setRate(s)}><Star className="size-4" />{t('أكّد وقيّم', 'Confirm & rate')}</button>}
                 {['Pending', 'Accepted'].includes(s.status) && <button className="btn-danger btn-sm" onClick={() => setCancel(s)}><XCircle className="size-4" />{t('إلغاء', 'Cancel')}</button>}
                 {s.status === 'Confirmed' && s.rating && <Stars value={s.rating} size="size-4" />}
-                {tab === 'past' && <button className="btn-ghost btn-sm" onClick={() => setBooking(services?.find((x) => x.id === s.service.id))}><CalendarClock className="size-4" />{t('احجز مرة أخرى', 'Rebook')}</button>}
+                {tab === 'past' && <button className="btn-ghost btn-sm" onClick={() => setBooking(services?.find((x) => x.id === s.service.id) ?? { ...s.service, price: s.price })}><CalendarClock className="size-4" />{t('احجز مرة أخرى', 'Rebook')}</button>}
               </div>
             </div>
           ))}
+          {tab === 'current' ? <Pager page={currentSt.page} total={currentSt.total} pageSize={currentSt.pageSize} onChange={currentSt.setPage} /> : <Pager page={pastSt.page} total={pastSt.total} pageSize={pastSt.pageSize} onChange={pastSt.setPage} />}
         </div>
       )}
 
@@ -267,14 +275,15 @@ export function HostReports() {
 }
 
 export function HostInbox() {
-  const { data: reviews, reload: reloadReviews } = useFetch('/api/host/reviews')
   const { t, date } = useLang()
   const toast = useToast()
   const [tab, setTab] = useState('messages')
   const [filter, setFilter] = useState('all')
+  const reviewsSt = usePagedTable('/api/host/reviews' + (filter === 'all' ? '' : `?filter=${filter}`), 10)
+  const { reload: reloadReviews } = reviewsSt
   const [reply, setReply] = useState({})
 
-  const filteredReviews = (reviews || []).filter((r) => filter === 'all' || (filter === 'pos' ? r.overall >= 8 : filter === 'neg' ? r.overall <= 5 : r.overall > 5 && r.overall < 8))
+  const filteredReviews = reviewsSt.data || []
 
   return (
     <div>
@@ -302,6 +311,7 @@ export function HostInbox() {
               </div>
             ))}
           </div>
+          <Pager page={reviewsSt.page} total={reviewsSt.total} pageSize={reviewsSt.pageSize} onChange={reviewsSt.setPage} />
         </div>
       )}
     </div>

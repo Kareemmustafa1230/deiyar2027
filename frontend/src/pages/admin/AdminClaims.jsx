@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { CheckCircle2, Clock, Search, X } from 'lucide-react'
+import { CheckCircle2, Clock, MessageSquareText, Search, Send, X } from 'lucide-react'
 import { DashHeader, Table } from '../../components/DashLayout'
 import { Modal, Spinner, Tabs } from '../../components/ui'
 import { Drawer, EmptyRow, FileGrid, KV, Loadable, Pager, Pill, ReasonModal, Section, StatusPill, Timeline, claimStatus, errorText, useDebounced } from '../../components/kit'
@@ -8,6 +8,53 @@ import { api, qs } from '../../lib/api'
 import { useFetch, useToast } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
 import Select from '../../components/Select'
+
+/** Messages with the claimant / other party; "ask for more information" pauses the claim until the claimant replies. */
+function ClaimConversation({ c, onSent }) {
+  const { t, date, time } = useLang()
+  const toast = useToast()
+  const [body, setBody] = useState('')
+  const [to, setTo] = useState('claimant')
+  const [ask, setAsk] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const open = c.status === 'UnderReview' || c.status === 'NeedsInfo'
+  const label = (m) => (m.senderRole === 'Admin' ? `${t('الإدارة', 'Admin')} · ${m.sender}` : m.senderRole === 'Claimant' ? `${t('مقدم الطلب', 'Claimant')} · ${m.sender}` : `${t('الطرف الآخر', 'Other party')} · ${m.sender}`)
+  const send = async () => {
+    setBusy(true)
+    try {
+      await api.post(`/api/admin/claims/${c.id}/messages?to=${to}`, { body: body.trim(), requestInfo: ask && to === 'claimant' })
+      setBody(''); setAsk(false); toast(ask ? t('تم طلب معلومات إضافية', 'Asked for more information') : t('تم الإرسال', 'Sent')); onSent()
+    } catch (e) { toast(errorText(e, t), 'error') } finally { setBusy(false) }
+  }
+  return (
+    <Section title={t('المتابعة مع الأطراف', 'Conversation')}>
+      <div className="space-y-3">
+        {!c.messages.length && <p className="text-sm text-ink/50">{t('لا توجد رسائل بعد', 'No messages yet')}</p>}
+        {c.messages.map((m) => (
+          <div key={m.id} className={`rounded-2xl p-3 text-sm ${m.senderRole === 'Admin' ? 'bg-brand-50' : m.senderRole === 'Claimant' ? 'bg-sand' : 'bg-black/[.04]'}`}>
+            <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-ink/55"><b className="text-ink/70">{label(m)}</b>{m.requestsInfo && <Pill tone="amber">{t('طلب معلومات', 'Info request')}</Pill>}<span>{date(m.createdAt)} {time(m.createdAt)}</span></div>
+            {m.body && <p className="whitespace-pre-wrap leading-6">{m.body}</p>}
+            {m.files?.length > 0 && <div className="mt-2"><FileGrid files={m.files} small /></div>}
+          </div>
+        ))}
+      </div>
+      {open && (
+        <div className="mt-4 space-y-2 rounded-2xl border border-black/10 p-3">
+          <textarea className="input min-h-20" placeholder={t('اكتب رسالة…', 'Write a message…')} value={body} onChange={(e) => setBody(e.target.value)} />
+          <div className="flex flex-wrap items-center gap-3">
+            <Select className="input !w-auto !py-2 text-sm" value={to} onChange={(e) => setTo(e.target.value)}>
+              <option value="claimant">{t('إلى مقدم الطلب', 'To the claimant')}</option>
+              <option value="respondent">{t('إلى الطرف الآخر', 'To the other party')}</option>
+              <option value="both">{t('إلى الطرفين', 'To both')}</option>
+            </Select>
+            {to === 'claimant' && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-ink" checked={ask} onChange={(e) => setAsk(e.target.checked)} />{t('طلب معلومات إضافية (يوقف الطلب حتى يرد)', 'Ask for more info (pauses until they reply)')}</label>}
+            <button type="button" className="btn-primary ms-auto" disabled={busy || !body.trim()} onClick={send}>{busy ? <Spinner className="size-4" /> : <Send className="size-4 rtl:-scale-x-100" />}{t('إرسال', 'Send')}</button>
+          </div>
+        </div>
+      )}
+    </Section>
+  )
+}
 
 function ClaimPanel({ id, onChanged }) {
   const { t, money, date, time, num } = useLang()
@@ -51,10 +98,11 @@ function ClaimPanel({ id, onChanged }) {
               </div>
             </Section>
           ))}
-          {c.documents.length > 0 && <Section title={t('مستندات إضافية', 'Other documents')}><FileGrid files={c.documents} /></Section>}
+          {c.documents.length > 0 && <Section title={t('صور وفيديو ومستندات', 'Photos, videos and documents')}><FileGrid files={c.documents} /></Section>}
+          <ClaimConversation c={c} onSent={() => { st.reload(); onChanged() }} />
           <Section title={t('القرار', 'Decision')}>
             <KV items={[[t('المطلوب', 'Requested'), <b>{money(c.amountRequested)}</b>], c.amountApproved != null && [t('المعتمد', 'Approved'), <b className="text-mint">{money(c.amountApproved)}</b>], c.decidedAt && [t('تاريخ القرار', 'Decided'), `${date(c.decidedAt)} ${time(c.decidedAt)}`], c.decisionReason && [t('السبب', 'Reason'), c.decisionReason]]} />
-            {c.status === 'UnderReview' && (
+            {(c.status === 'UnderReview' || c.status === 'NeedsInfo') && (
               <div className="mt-3 flex gap-2">
                 <button className="btn-primary flex-1" onClick={() => setApprove({ amount: c.amountRequested, reason: '' })}><CheckCircle2 className="size-4" />{t('قبول (كلي أو جزئي)', 'Approve (full or partial)')}</button>
                 <button className="btn flex-1 bg-coral text-white" onClick={() => setReject(true)}><X className="size-4" />{t('رفض', 'Reject')}</button>
@@ -111,7 +159,7 @@ export function AdminClaims() {
               rows={d.result.items.map((c) => [
                 <button className="font-mono text-xs text-brand-700" onClick={() => setOpen(c.id)}>{c.code}</button>, c.claimantRole === 'Host' ? t('مالك ← ضيف', 'Host → guest') : t('ضيف ← مالك', 'Guest → host'),
                 c.claimant, c.respondent, <span className="font-mono text-xs">{c.booking}</span>, <span className="line-clamp-1 max-w-40 whitespace-normal">{c.reason}</span>,
-                money(c.amountRequested), c.amountApproved != null ? money(c.amountApproved) : '—', c.evidence, date(c.submittedAt), <StatusPill map={claimStatus} value={c.status} />,
+                money(c.amountRequested), c.amountApproved != null ? money(c.amountApproved) : '—', c.evidence, date(c.submittedAt), <span className="flex items-center gap-1.5"><StatusPill map={claimStatus} value={c.status} />{c.lastFromUser && (c.status === 'UnderReview' || c.status === 'NeedsInfo') && <MessageSquareText className="size-4 text-brand-600" aria-label={t('رد جديد', 'New reply')} />}</span>,
               ])} />
             <Pager page={d.result.page} total={d.result.total} pageSize={d.result.pageSize} onChange={setPage} />
           </>

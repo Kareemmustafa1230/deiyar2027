@@ -7,7 +7,8 @@ namespace MyProject.API.Endpoints;
 
 public record AdminCancelReq(CancelledBy By, string Reason);
 public record RuleReq(CancelledBy CancelledBy, int MinHoursBeforeCheckIn, decimal RefundPercent, decimal PenaltyPercent, decimal CompensationPercent);
-public record PolicyReq(string NameAr, string NameEn, string Description, bool IsActive, bool IsDefault, bool RefundServiceFee, List<RuleReq> Rules);
+public record PolicyReq(string NameAr, string NameEn, string Description, bool IsActive, bool IsDefault, bool RefundServiceFee, List<RuleReq> Rules,
+    int? DeadlineHour = null, bool GuestCanCancel = true, int Recommendation = 0, int SortOrder = 0);
 public record SimulateReq(int PolicyId, CancelledBy By, int HoursBefore, decimal Subtotal, decimal ServiceFee, decimal Vat, decimal Deposit);
 public record TransferReq(Guid RecipientId, TransferKind Kind, decimal Amount, string? Note);
 public record TransferStatusReq(TransferStatus Status, string? Reference, string? Note);
@@ -186,10 +187,10 @@ public static class AdminOpsEndpoints
         });
 
         // ================= Cancellation policies =================
-        g.MapGet("/policies", async (AppDb db) => await db.CancellationPolicies.Include(x => x.Rules).OrderByDescending(x => x.IsDefault).ThenBy(x => x.NameAr)
+        g.MapGet("/policies", async (AppDb db) => await db.CancellationPolicies.Include(x => x.Rules).OrderBy(x => x.SortOrder).ThenBy(x => x.NameAr)
             .Select(x => new
             {
-                x.Id, x.NameAr, x.NameEn, x.Description, x.IsActive, x.IsDefault, x.RefundServiceFee,
+                x.Id, x.NameAr, x.NameEn, x.Description, x.IsActive, x.IsDefault, x.RefundServiceFee, x.DeadlineHour, x.GuestCanCancel, x.Recommendation, x.SortOrder,
                 rules = x.Rules.OrderBy(r => r.CancelledBy).ThenByDescending(r => r.MinHoursBeforeCheckIn).ToList(),
                 properties = db.Properties.Count(p => p.CancellationPolicyId == x.Id),
             }).ToListAsync());
@@ -206,6 +207,8 @@ public static class AdminOpsEndpoints
             if (r.IsDefault) await db.CancellationPolicies.Where(x => x.Id != (id ?? 0)).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDefault, false));
             policy.NameAr = r.NameAr.Trim(); policy.NameEn = r.NameEn?.Trim() ?? ""; policy.Description = r.Description ?? "";
             policy.IsActive = r.IsActive; policy.IsDefault = r.IsDefault && r.IsActive; policy.RefundServiceFee = r.RefundServiceFee;
+            if (r.DeadlineHour is < 0 or > 23) return Results.BadRequest(new { error = "invalid_rule" });
+            policy.DeadlineHour = r.DeadlineHour; policy.GuestCanCancel = r.GuestCanCancel; policy.Recommendation = Math.Clamp(r.Recommendation, -1, 1); policy.SortOrder = r.SortOrder;
             db.CancellationRules.RemoveRange(policy.Rules);
             policy.Rules = r.Rules.Select(x => new CancellationRule
             {
@@ -289,22 +292,27 @@ public static class AdminOpsEndpoints
         // Per-party balances: earned (credits), deductions, paid out, what is left, and what is safe to pay now.
         g.MapGet("/finance/accounts", async (UserRole role, string? q, AppDb db) =>
         {
-            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var today = Saudi.Today;
             var users = db.Users.Where(u => u.Role == role || db.Ledger.Any(l => l.UserId == u.Id && (role == UserRole.Host
                 ? l.Kind == LedgerKind.HostEarning : l.Kind == LedgerKind.GuestPayment)));
             if (!string.IsNullOrWhiteSpace(q)) users = users.Where(u => EF.Functions.ILike(u.FullName, $"%{q}%") || u.Phone.Contains(q));
             var ids = await users.Select(u => u.Id).ToListAsync();
-            var hostKinds = new[] { LedgerKind.HostEarning, LedgerKind.HostEarningReversal, LedgerKind.HostPenalty, LedgerKind.HostCompensation, LedgerKind.TransferOut };
+            var hostKinds = new[] { LedgerKind.HostEarning, LedgerKind.HostEarningReversal, LedgerKind.HostPenalty, LedgerKind.HostCompensation, LedgerKind.HostGatewayFee, LedgerKind.TransferOut };
             var guestKinds = new[] { LedgerKind.GuestPayment, LedgerKind.GuestRefund, LedgerKind.GuestCompensation, LedgerKind.DepositRefund, LedgerKind.DamageCharge, LedgerKind.TransferOut };
             var kinds = role == UserRole.Host ? hostKinds : guestKinds;
             var sums = await db.Ledger.Where(l => l.UserId != null && ids.Contains(l.UserId.Value) && kinds.Contains(l.Kind))
                 .GroupBy(l => new { l.UserId, l.Kind }).Select(x => new { x.Key.UserId, x.Key.Kind, sum = x.Sum(e => e.Amount) }).ToListAsync();
+            // Earnings stay on hold until PayoutDelayDays after check-out (claims/refund window): future stays, stays in progress and just-finished ones.
+            var releaseBefore = today.AddDays(-HostFinanceEndpoints.PayoutDelayDays);
             var upcoming = role != UserRole.Host ? [] : await db.Ledger
-                .Where(l => l.Kind == LedgerKind.HostEarning && l.UserId != null && ids.Contains(l.UserId.Value) && l.Booking!.Status == BookingStatus.Confirmed && l.Booking.CheckIn > today)
+                .Where(l => l.Kind == LedgerKind.HostEarning && l.UserId != null && ids.Contains(l.UserId.Value)
+                    && l.Booking!.Status != BookingStatus.Cancelled && l.Booking.PayoutTransferId == null && l.Booking.CheckOut > releaseBefore)
                 .GroupBy(l => l.UserId).Select(x => new { UserId = x.Key, sum = x.Sum(e => e.Amount) }).ToListAsync();
             var pending = await db.Transfers.Where(t => ids.Contains(t.RecipientId) && (t.Status == TransferStatus.Pending || t.Status == TransferStatus.Processing))
                 .GroupBy(t => t.RecipientId).Select(x => new { id = x.Key, sum = x.Sum(e => e.Amount) }).ToListAsync();
-            var people = await db.Users.Where(u => ids.Contains(u.Id)).Select(u => new { u.Id, u.FullName, u.Phone, u.Role }).ToListAsync();
+            var people = await db.Users.Where(u => ids.Contains(u.Id)).ToListAsync();
+            var lastPayouts = await db.Transfers.Where(t => ids.Contains(t.RecipientId) && t.Kind == TransferKind.HostPayout && t.Status == TransferStatus.Paid)
+                .GroupBy(t => t.RecipientId).Select(x => new { id = x.Key, at = x.Max(t => t.PaidAt) }).ToListAsync();
             return people.Select(u =>
             {
                 decimal S(LedgerKind k) => sums.FirstOrDefault(x => x.UserId == u.Id && x.Kind == k)?.sum ?? 0;
@@ -314,11 +322,15 @@ public static class AdminOpsEndpoints
                 var balance = credits - debits - paid;
                 var up = upcoming.FirstOrDefault(x => x.UserId == u.Id)?.sum ?? 0;
                 var pend = pending.FirstOrDefault(x => x.id == u.Id)?.sum ?? 0;
+                var payable = Math.Max(0, balance - up - pend);
                 return new
                 {
                     u.Id, u.FullName, u.Phone, u.Role,
-                    paidIn = S(LedgerKind.GuestPayment), credits, debits, paid, balance, upcoming = up, pendingTransfers = pend,
-                    payable = Math.Max(0, balance - up - pend),
+                    paidIn = S(LedgerKind.GuestPayment), credits, debits, paid, balance, upcoming = up, pendingTransfers = pend, payable,
+                    bank = u.PayoutIban == null ? null : new { u.PayoutBankName, u.PayoutAccountName, u.PayoutIban },
+                    u.PayoutBankUpdatedAt, bankChangedRecently = u.PayoutBankUpdatedAt > DateTime.UtcNow.AddDays(-HostFinanceEndpoints.RecentBankChangeDays),
+                    payoutSchedule = u.PayoutSchedule, u.PayoutThreshold,
+                    payoutDue = role == UserRole.Host && HostFinanceEndpoints.PayoutDue(u, payable, lastPayouts.FirstOrDefault(x => x.id == u.Id)?.at),
                 };
             }).Where(x => x.credits != 0 || x.debits != 0 || x.paid != 0 || x.paidIn != 0).OrderByDescending(x => x.payable).ThenByDescending(x => x.balance).ToList();
         });
@@ -331,7 +343,7 @@ public static class AdminOpsEndpoints
             if (userId is { } u) t = t.Where(x => x.RecipientId == u);
             return await t.OrderBy(x => x.Status == TransferStatus.Paid || x.Status == TransferStatus.Cancelled).ThenByDescending(x => x.CreatedAt).Select(x => new
             {
-                x.Id, x.Code, x.Kind, x.Amount, x.Status, x.Reference, x.Note, x.CreatedAt, x.PaidAt, x.BookingId, x.ClaimId,
+                x.Id, x.Code, x.Kind, x.Amount, x.Status, x.Reference, x.Note, x.CreatedAt, x.PaidAt, x.BookingId, x.ClaimId, x.PayoutBankName, x.PayoutAccountName, x.PayoutIban,
                 recipient = new { x.Recipient!.Id, x.Recipient.FullName, x.Recipient.Phone, x.Recipient.Role },
             }).Page(page, pageSize);
         });
@@ -341,6 +353,14 @@ public static class AdminOpsEndpoints
             if (r.Amount <= 0) return Results.BadRequest(new { error = "invalid_amount" });
             var u = await db.Users.FindAsync(r.RecipientId);
             if (u == null) return Results.NotFound();
+            if (r.Kind == TransferKind.HostPayout)
+            {
+                var (payout, error) = await HostFinanceEndpoints.CreatePayout(db, ledger, u, r.Amount, r.Note, p.UserId());
+                if (payout == null) return Results.BadRequest(new { error });
+                audit.Log("transfer.create", "transfer", payout.Id, $"{payout.Code}: {payout.Amount:0.##} ر.س إلى {u.FullName}");
+                await db.SaveChangesAsync();
+                return Results.Ok(new { payout.Id, payout.Code });
+            }
             var balance = await ledger.Balance(u.Id);
             var pending = await db.Transfers.Where(t => t.RecipientId == u.Id && (t.Status == TransferStatus.Pending || t.Status == TransferStatus.Processing)).SumAsync(t => (decimal?)t.Amount) ?? 0;
             if (r.Amount > balance - pending) return Results.BadRequest(new { error = "exceeds_balance", available = balance - pending });
@@ -422,14 +442,16 @@ public static class AdminOpsEndpoints
                 if (await BookingOps.Flag(db, "requirePropertyPermit") && !x.Documents.Any(d => d.Kind == PropertyDocumentKind.Permit))
                     return Results.BadRequest(new { error = "permit_required" });
             }
+            var before = x.Status;
             audit.Log($"property.{r.Status.ToString().ToLowerInvariant()}", "property", id, $"{x.Status} → {r.Status}" + (r.Reason is { Length: > 0 } rs ? $": {rs}" : ""));
-            x.Status = r.Status; x.ReviewReason = r.Reason?.Trim(); x.ReviewedAt = DateTime.UtcNow; x.ReviewedById = p.UserId();
+            x.Status = r.Status; x.HiddenByHost = false; x.ReviewReason = r.Reason?.Trim(); x.ReviewedAt = DateTime.UtcNow; x.ReviewedById = p.UserId();
             await db.SaveChangesAsync();
             var msg = r.Status switch
             {
+                PropertyStatus.Approved when before == PropertyStatus.Hidden => ("أعادت الإدارة تفعيل وحدتك ✅", $"{x.Title} تظهر للضيوف وتستقبل الحجوزات من جديد."),
                 PropertyStatus.Approved => ("تم قبول وحدتك ✅", $"{x.Title} تظهر الآن للزوار"),
                 PropertyStatus.Rejected => ("لم تُقبل الوحدة", $"{x.Title} — السبب: {r.Reason}. عدّل البيانات وأعد إرسالها."),
-                PropertyStatus.Hidden => ("الإدارة أخفت وحدتك", $"{x.Title} — السبب: {r.Reason}"),
+                PropertyStatus.Hidden => ("أوقفت الإدارة وحدتك ⛔", $"{x.Title} لم تعد تظهر للضيوف ولا تستقبل حجوزات جديدة. السبب: {r.Reason}"),
                 _ => ("تم تحديث حالة وحدتك", x.Title),
             };
             await notify.Send(x.HostId, msg.Item1, msg.Item2, "property", "/host/properties");

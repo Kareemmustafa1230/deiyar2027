@@ -16,8 +16,7 @@ public class AuditService(AppDb db, IHttpContextAccessor http)
         var id = p?.FindFirstValue(ClaimTypes.NameIdentifier);
         db.AuditLogs.Add(new AuditLog
         {
-            // A co-host acts as the owner; the audit trail keeps the real person.
-            ActorId = p?.FindFirstValue("actor") is { } actor ? Guid.Parse(actor) : id != null ? Guid.Parse(id) : null,
+            ActorId = id != null ? Guid.Parse(id) : null,
             ActorName = p?.FindFirstValue(ClaimTypes.Name) ?? "system",
             Action = action, EntityType = entityType, EntityId = entityId.ToString() ?? "", Summary = summary,
             Data = data == null ? null : JsonSerializer.Serialize(data),
@@ -122,7 +121,8 @@ public class CancellationService(AppDb db)
     {
         if (b.Status == BookingStatus.PendingPayment) return new(0, 0, 0, 0, 0, 0, "لم يتم دفع الحجز، لذلك لا يوجد مبلغ مسترد", null);
         var policy = await PolicyFor(p);
-        var hours = (LocalToUtc(b.CheckIn, p.CheckInTime) - nowUtc).TotalHours;
+        var anchor = policy?.DeadlineHour is { } h ? $"{h:00}:00" : p.CheckInTime;
+        var hours = (LocalToUtc(b.CheckIn, anchor) - nowUtc).TotalHours;
         var hostShare = b.HostShare;
 
         if (by == CancelledBy.Platform)
@@ -134,7 +134,8 @@ public class CancellationService(AppDb db)
         if (rule != null)
         {
             refundPct = rule.RefundPercent; penaltyPct = rule.PenaltyPercent; compPct = rule.CompensationPercent;
-            text = $"{policy!.NameAr}: إلغاء {(by == CancelledBy.Guest ? "الضيف" : "المالك")} قبل {Math.Floor(hours)} ساعة (قاعدة ≥ {rule.MinHoursBeforeCheckIn} ساعة) → استرداد {refundPct}%"
+            var from = policy!.DeadlineHour is { } dh ? $"من الساعة {dh}:00 يوم الدخول" : "من وقت الدخول";
+            text = $"{policy.NameAr}: إلغاء {(by == CancelledBy.Guest ? "الضيف" : "المالك")} قبل {Math.Floor(hours)} ساعة {from} (قاعدة ≥ {rule.MinHoursBeforeCheckIn} ساعة) → استرداد {refundPct}%"
                  + (penaltyPct > 0 ? $"، غرامة {penaltyPct}%" : "") + (compPct > 0 ? $"، تعويض {compPct}%" : "");
         }
         else

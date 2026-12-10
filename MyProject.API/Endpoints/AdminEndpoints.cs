@@ -44,19 +44,20 @@ public static class AdminEndpoints
         });
 
         // ---- Users of every app ----
-        g.MapGet("/users", async (UserRole? role, string? q, VerificationStatus? verification, bool? deleted, AppDb db) =>
+        g.MapGet("/users", async (UserRole? role, string? q, VerificationStatus? verification, bool? deleted, HttpContext http, int? page, int? pageSize, AppDb db) =>
         {
             var u = db.Users.Where(x => (x.DeletedAt != null) == (deleted == true));
             if (verification is { } v) u = u.Where(x => x.VerificationStatus == v);
             if (role is { } r) u = u.Where(x => x.Role == r);
             if (!string.IsNullOrWhiteSpace(q)) u = u.Where(x => EF.Functions.ILike(x.FullName, $"%{q}%") || x.Phone.Contains(q) || (x.Email != null && x.Email.Contains(q)));
-            return await u.OrderByDescending(x => x.CreatedAt).Take(500).Select(x => new
+            var rows = u.OrderByDescending(x => x.CreatedAt).Select(x => new
             {
                 x.Id, x.FullName, x.Phone, x.Email, x.Role, x.AvatarUrl, x.IsActive, x.CreatedAt, x.VerificationStatus, x.DisabledReason,
                 bookings = db.Bookings.Count(b => b.GuestId == x.Id),
                 properties = db.Properties.Count(p => p.HostId == x.Id),
                 services = db.Services.Count(s => s.ProviderId == x.Id),
-            }).ToListAsync();
+            });
+            return page == null ? await rows.Take(500).ToListAsync() : await (await rows.Page(http, page, pageSize)).ToListAsync();
         });
 
         g.MapPost("/users", async (CreateUserReq r, AppDb db, AuditService audit) =>
@@ -84,17 +85,18 @@ public static class AdminEndpoints
         });
 
         // ---- Property moderation ----
-        g.MapGet("/properties", async (PropertyStatus? status, string? q, AppDb db) =>
+        g.MapGet("/properties", async (PropertyStatus? status, string? q, HttpContext http, int? page, int? pageSize, AppDb db) =>
         {
             var p = db.Properties.AsQueryable();
             if (status is { } s) p = p.Where(x => x.Status == s);
             if (!string.IsNullOrWhiteSpace(q)) p = p.Where(x => EF.Functions.ILike(x.Title, $"%{q}%") || x.Code.Contains(q.ToUpper()));
-            return await p.OrderByDescending(x => x.CreatedAt).Take(500).Select(x => new
+            var rows = p.OrderByDescending(x => x.CreatedAt).Select(x => new
             {
                 card = new { x.Id, x.Code, x.Title, image = x.Images.OrderBy(i => i.Order).Select(i => i.Url).FirstOrDefault(), x.Status, x.IsFeatured, x.LocationGuaranteed, x.PricePerNight, x.Rating, x.CreatedAt, x.SubmittedAt, x.ReviewReason, images = x.Images.Count, docs = x.Documents.Count },
                 host = new { x.Host!.Id, x.Host.FullName, x.Host.Phone },
                 city = x.City!.NameAr, type = x.Type!.NameAr,
-            }).ToListAsync();
+            });
+            return page == null ? await rows.Take(500).ToListAsync() : await (await rows.Page(http, page, pageSize)).ToListAsync();
         });
 
         // Review decisions (approve / reject with reason / hide): see AdminOpsEndpoints.
@@ -126,12 +128,12 @@ public static class AdminEndpoints
         // Bookings: see AdminOpsEndpoints.
 
         // ---- Services marketplace ----
-        g.MapGet("/services", async (AppDb db) =>
-            await db.Services.Include(s => s.Category).Include(s => s.Provider).OrderBy(s => s.Title).Select(s => new
+        g.MapGet("/services", async (HttpContext http, int? page, int? pageSize, AppDb db) =>
+            await (await db.Services.OrderBy(s => s.Title).Select(s => new
             {
                 s.Id, s.Title, s.Price, s.IsActive, s.Rating, s.ReviewsCount, s.ImageUrl, category = s.Category!.NameAr, provider = s.Provider!.FullName,
                 bookings = db.ServiceBookings.Count(b => b.ServiceId == s.Id),
-            }).ToListAsync());
+            }).Page(http, page, pageSize)).ToListAsync());
 
         g.MapPost("/services/{id:guid}/toggle", async (Guid id, AppDb db, AuditService audit) =>
         {
@@ -143,12 +145,12 @@ public static class AdminEndpoints
             return Results.Ok(new { s.IsActive });
         });
 
-        g.MapGet("/service-bookings", async (AppDb db) =>
-            await db.ServiceBookings.OrderByDescending(s => s.CreatedAt).Take(300).Select(s => new
+        g.MapGet("/service-bookings", async (HttpContext http, int? page, int? pageSize, AppDb db) =>
+            await (await db.ServiceBookings.OrderByDescending(s => s.CreatedAt).Take(page == null ? 300 : int.MaxValue).Select(s => new
             {
                 s.Id, s.ScheduledAt, s.Price, s.Status, s.ProviderNote, s.Rating, service = s.Service!.Title,
                 provider = s.Service.Provider!.FullName, host = s.Host!.FullName, property = s.Property!.Title,
-            }).ToListAsync());
+            }).Page(http, page, pageSize)).ToListAsync());
 
         // ---- Catalog: cities, districts, types and every lookup list ----
         g.MapPost("/cities", async (NameReq r, AppDb db) => { var c = new City { NameAr = r.NameAr, NameEn = r.NameEn, ImageUrl = r.ImageUrl }; db.Cities.Add(c); await db.SaveChangesAsync(); return c; });

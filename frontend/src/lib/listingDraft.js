@@ -8,6 +8,7 @@ export const emptyDraft = {
   lookupIds: [], images: [], title: '', highlights: [], description: '',
   basePrice: '500', weekendPercent: 0, weekdayPrices: ['', '', '', '', '', '', ''],
   launchDiscount: { on: false, percent: 20 }, lastMinuteDiscount: { on: false, percent: 12 },
+  policyId: null,
   safety: { camera: false, noise: false, weapons: false }, permitNumber: '', permits: [],
   createdId: null,
 }

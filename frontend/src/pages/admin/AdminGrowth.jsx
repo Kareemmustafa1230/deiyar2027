@@ -3,17 +3,19 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import { DashHeader } from '../../components/DashLayout'
 import { Empty, Modal, PageLoader, Spinner, Tabs } from '../../components/ui'
-import { Pill } from '../../components/kit'
+import { Pill, Pager } from '../../components/kit'
 import Select from '../../components/Select'
 import { api } from '../../lib/api'
-import { useFetch, useToast } from '../../lib/store'
+import { useFetch, useToast, usePagedTable } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
 
 const errorText = { code_taken: ['هذا الكود مستخدم', 'Code already exists'], invalid: ['تحقق من القيم', 'Check the values'], last_super_admin: ['يجب أن يبقى مدير عام واحد على الأقل', 'At least one super admin must remain'] }
 
 /* ---------------- Coupons ---------------- */
 export function AdminCoupons() {
-  const { data, loading, reload } = useFetch('/api/admin/coupons')
+  const st = usePagedTable('/api/admin/coupons?campaigns=true')
+  const { data, loading, reload } = st
+  const { data: personalStats } = useFetch('/api/admin/coupons/personal-stats')
   const { t, money, date } = useLang()
   const toast = useToast()
   const [edit, setEdit] = useState(null)
@@ -24,9 +26,8 @@ export function AdminCoupons() {
     try { if (edit.id) await api.put(`/api/admin/coupons/${edit.id}`, b); else await api.post('/api/admin/coupons', b); setEdit(null); reload(); toast(t('تم الحفظ', 'Saved')) }
     catch (e) { toast(t(...(errorText[e.code] || ['تعذّر الحفظ', 'Could not save'])), 'error') }
   }
-  if (loading) return <PageLoader />
-  const personal = (data || []).filter((c) => c.userId)
-  const campaigns = (data || []).filter((c) => !c.userId)
+  if (loading && !data) return <PageLoader />
+  const campaigns = data || []
   return (
     <div>
       <DashHeader title={t('أكواد الخصم والحملات', 'Promo codes & campaigns')} subtitle={t('أكواد عامة للحملات التسويقية، وأكواد شخصية تُنشأ تلقائيًا من برنامج الدعوات', 'Campaign codes, plus personal codes created by the referral program')}
@@ -49,7 +50,8 @@ export function AdminCoupons() {
           </tbody>
         </table>
       </div>
-      {personal.length > 0 && <p className="mt-4 text-sm text-ink/55">{t(`أكواد شخصية من الدعوات: ${personal.length} (مستخدم منها ${personal.filter((c) => c.usedCount > 0).length})`, `Referral codes: ${personal.length} (${personal.filter((c) => c.usedCount > 0).length} used)`)}</p>}
+<Pager page={st.page} total={st.total} pageSize={st.pageSize} onChange={st.setPage} />
+      {personalStats?.count > 0 && <p className="mt-4 text-sm text-ink/55">{t(`أكواد شخصية من الدعوات: ${personalStats.count} (مستخدم منها ${personalStats.used})`, `Referral codes: ${personalStats.count} (${personalStats.used} used)`)}</p>}
 
       <Modal open={!!edit} onClose={() => setEdit(null)} wide title={edit?.id ? edit.code : t('كود جديد', 'New code')}>
         {edit && (
@@ -78,7 +80,7 @@ export function AdminCoupons() {
 export function AdminAnalytics() {
   const [days, setDays] = useState(30)
   const { data, loading } = useFetch(`/api/admin/analytics?days=${days}`, [days])
-  const dup = useFetch('/api/admin/duplicates')
+  const dup = usePagedTable('/api/admin/duplicates', 20)
   const { t, num } = useLang()
   const [tab, setTab] = useState('funnel')
   return (
@@ -127,7 +129,7 @@ export function AdminAnalytics() {
               </ResponsiveContainer>
             </div>
           </div>
-        ) : dup.loading ? <PageLoader /> : !dup.data?.length ? <Empty icon="shield-check" title={t('لا توجد حسابات مشتبه بها', 'No suspicious accounts')} text={t('نعرض هنا الحسابات التي سجّلت الدخول من نفس الجهاز أو نفس الشبكة خلال 90 يومًا.', 'Accounts that signed in from the same device or network in the last 90 days show here.')} /> : (
+        ) : dup.loading && !dup.data ? <PageLoader /> : !dup.data?.length ? <Empty icon="shield-check" title={t('لا توجد حسابات مشتبه بها', 'No suspicious accounts')} text={t('نعرض هنا الحسابات التي سجّلت الدخول من نفس الجهاز أو نفس الشبكة خلال 90 يومًا.', 'Accounts that signed in from the same device or network in the last 90 days show here.')} /> : (
           <div className="space-y-4">
             {dup.data.map((g, i) => (
               <div key={i} className="card p-5">
@@ -137,6 +139,7 @@ export function AdminAnalytics() {
                 </div>
               </div>
             ))}
+            <Pager page={dup.page} total={dup.total} pageSize={dup.pageSize} onChange={dup.setPage} />
           </div>
         )}
       </div>

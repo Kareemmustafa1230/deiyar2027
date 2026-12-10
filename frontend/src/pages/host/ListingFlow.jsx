@@ -2,21 +2,22 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Check, DoorOpen, House, LoaderCircle, MapPin, Minus, Plus, Search, UsersRound } from 'lucide-react'
-import { MapContainer, TileLayer, ZoomControl, useMapEvents } from 'react-leaflet'
+import { MapContainer, ZoomControl, useMapEvents } from 'react-leaflet'
 import AddressModal from '../../components/listing/AddressModal'
+import BaseTiles from '../../components/BaseTiles'
 import IsoHouse, { IsoExterior } from '../../components/listing/IsoHouse'
 import ListingPhotos from '../../components/listing/ListingPhotos'
 import ListingPricing from '../../components/listing/ListingPricing'
 import { AmenitiesStep, DescriptionStep, DiscountsStep, HIGHLIGHT_COUNT, HighlightsStep, SafetyStep, TitleStep, highlightSentence, safetyNotes } from '../../components/listing/ListingSteps'
 import { errorText } from '../../components/kit'
 import { api } from '../../lib/api'
-import { policySummary } from './PropertyWizard'
+import { PolicyOptions, effectivePolicy, policyText } from '../../components/listing/CancellationPolicyModal'
 import { Icon, Img, Logo, PageLoader } from '../../components/ui'
 import { addressLine, clearListingDraft, emptyDraft, readListingDraft, saveListingDraft } from '../../lib/listingDraft'
 import { useAuth, useFetch, useMeta, useToast } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
 
-const SCREENS = ['intro1', 'type', 'privacy', 'pin', 'visibility', 'basics', 'intro2', 'amenities', 'photos', 'title', 'highlights', 'description', 'intro3', 'price', 'discounts', 'safety']
+const SCREENS = ['intro1', 'type', 'privacy', 'pin', 'visibility', 'basics', 'intro2', 'amenities', 'photos', 'title', 'highlights', 'description', 'intro3', 'price', 'discounts', 'policy', 'safety']
 const SECTION_STARTS = [0, SCREENS.indexOf('intro2'), SCREENS.indexOf('intro3'), SCREENS.length]
 const MIN_PHOTOS = 5
 const DEFAULT_CHECK_IN = '16:00'
@@ -25,7 +26,6 @@ const LAST_MINUTE_DAYS = 7
 const DEFAULT_CENTER = { lat: 24.7136, lng: 46.6753 }
 const PIN_ZOOM = 15
 const MAX_COUNT = 50
-const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 const LANDING_PHOTO = 'https://images.unsplash.com/photo-1571896349842-33c89424de2d?auto=format&fit=crop&w=900&q=80'
 const MENTORS = [
   [47, 'left-[62%] top-[20%] size-44'], [12, 'left-[20%] top-[32%] size-32'], [45, 'left-[44%] top-0 size-24'], [33, 'left-[-4%] top-[18%] size-24'],
@@ -148,7 +148,7 @@ export default function ListingFlow() {
   const canContinue = checks[draft.screen] ?? true
   const createListing = async () => {
     setBusy(true)
-    const policy = req.policies.find((p) => p.isDefault) || req.policies[0]
+    const policy = effectivePolicy(req.policies, draft.policyId)
     const notes = safetyNotes(draft, t)
     const point = { lat: draft.lat ?? DEFAULT_CENTER.lat, lng: draft.lng ?? DEFAULT_CENTER.lng }
     try {
@@ -160,7 +160,7 @@ export default function ListingFlow() {
           pools: draft.lookupIds.filter((x) => meta.lookups.PoolType?.some((l) => l.id === x)).length, capacity: draft.capacity, pricePerNight: +draft.basePrice,
           discountPercent: draft.launchDiscount.on ? draft.launchDiscount.percent : 0, deposit: null,
           freeCancellation: !!policy?.rules.some((r) => r.cancelledBy === 'Guest' && r.refundPercent >= 100),
-          cancellationPolicy: policy ? `${policy.nameAr}: ${policySummary(policy, (a) => a)}` : '', cancellationPolicyId: policy?.id ?? null,
+          cancellationPolicy: policyText(policy), cancellationPolicyId: policy?.id ?? null,
           checkInTime: DEFAULT_CHECK_IN, checkOutTime: DEFAULT_CHECK_OUT, videoUrl: null, images: draft.images, lookupIds: draft.lookupIds, permitNumber: draft.permitNumber.trim() || null,
           documents: draft.permits.map((f) => ({ kind: 'Permit', fileId: f.id })),
         })
@@ -266,7 +266,7 @@ export default function ListingFlow() {
             <Heading title={t('هل الدبوس في المكان الصحيح؟', 'Is the pin in the right spot?')} subtitle={t('لا تتم مشاركة عنوانك مع الضيوف إلا بعد إتمامهم الحجز.', 'Your address is only shared with guests after they book.')} />
             <div className="relative h-[28rem] overflow-hidden rounded-3xl">
               <MapContainer center={[center.lat, center.lng]} zoom={PIN_ZOOM} className="h-full w-full" zoomControl={false} scrollWheelZoom>
-                <TileLayer url={TILES} attribution="&copy; OpenStreetMap contributors" />
+                <BaseTiles />
                 <ZoomControl position="bottomright" />
                 <PinTracker onMove={(point) => set(point)} />
               </MapContainer>
@@ -282,7 +282,7 @@ export default function ListingFlow() {
             <Heading title={t('اختر كيفية رؤية الضيوف لموقعك على الخريطة', 'Choose how guests see your location')} subtitle={t('نلتزم بعدم مشاركة عنوانك إلا بعد تأكيد الضيوف للحجز. سيرى الضيوف الموقع التقريبي لبيتك إلى أن يتم تأكيد الحجز.', 'Your address is shared only after a booking is confirmed. Until then guests see an approximate location.')} />
             <div className="relative h-[26rem] overflow-hidden rounded-3xl">
               <MapContainer center={[center.lat, center.lng]} zoom={PIN_ZOOM} className="h-full w-full" dragging={false} zoomControl={false} scrollWheelZoom={false} doubleClickZoom={false} touchZoom={false}>
-                <TileLayer url={TILES} attribution="&copy; OpenStreetMap contributors" />
+                <BaseTiles />
               </MapContainer>
               <AddressChip line={line} />
               <HomePin />
@@ -316,6 +316,13 @@ export default function ListingFlow() {
         {draft.screen === 'intro3' && <Intro step={3} exterior title={t('الإكمال والنشر', 'Finish up and publish')} text={t('ستحدد سعر الليلة، ثم تجيب عن بعض الأسئلة السريعة وترسل إعلانك للمراجعة عندما تكون مستعدًا.', 'You will set your nightly price, answer a few quick questions, then submit your listing for review when you are ready.')} />}
         {draft.screen === 'price' && <ListingPricing draft={draft} set={set} typeName={n(meta.types.find((x) => x.id == draft.typeId))} city={city} center={{ lat: draft.lat ?? DEFAULT_CENTER.lat, lng: draft.lng ?? DEFAULT_CENTER.lng }} />}
         {draft.screen === 'discounts' && <DiscountsStep draft={draft} set={set} />}
+        {draft.screen === 'policy' && (
+          <div className="mx-auto w-full max-w-2xl">
+            <h1 className="text-3xl font-bold">{t('اختر سياسة الإلغاء والاسترجاع', 'Choose your cancellation policy')}</h1>
+            <p className="mt-2 text-ink/60">{t('نلاحظ أن 78% من المضيفين المميزين يختارون السياسة المرنة، ويمكنك تغييرها لاحقًا من إعدادات الوحدة.', '78% of top hosts choose the flexible policy. You can change it later from the unit settings.')}</p>
+            <div className="mt-8">{req ? <PolicyOptions policies={req.policies} value={draft.policyId} onChange={(id) => set({ policyId: id })} /> : <LoaderCircle className="size-6 animate-spin" />}</div>
+          </div>
+        )}
         {draft.screen === 'safety' && <SafetyStep draft={draft} set={set} permitRequired={!!req?.permitRequired} />}
       </main>
 

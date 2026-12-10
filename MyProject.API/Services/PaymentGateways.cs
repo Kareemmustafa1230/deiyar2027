@@ -19,9 +19,23 @@ public class PaymentOptions
     public TabbyOptions Tabby { get; set; } = new();
     public BankOptions Bank { get; set; } = new();
 }
+/// <summary>Moyasar dashboard → Settings → API Keys: the secret key (sk_test_… for testing, sk_live_… for real payments).</summary>
 public class MoyasarOptions { public string BaseUrl { get; set; } = "https://api.moyasar.com/v1"; public string SecretKey { get; set; } = ""; }
+
+/// <summary>Tamara partner portal → API token. BaseUrl: https://api-sandbox.tamara.co for testing, https://api.tamara.co for real payments.</summary>
 public class TamaraOptions { public string BaseUrl { get; set; } = "https://api-sandbox.tamara.co"; public string ApiToken { get; set; } = ""; }
-public class TabbyOptions { public string BaseUrl { get; set; } = "https://api.tabby.ai"; public string SecretKey { get; set; } = ""; public string MerchantCode { get; set; } = ""; }
+
+/// <summary>
+/// Tabby merchant dashboard → API keys (sk_test_… / sk_live_…) and the merchant code Tabby gives you for Saudi Arabia.
+/// PublicKey (pk_…) is optional: when set it is used to create the checkout session, as some Tabby accounts require.
+/// </summary>
+public class TabbyOptions
+{
+    public string BaseUrl { get; set; } = "https://api.tabby.ai";
+    public string SecretKey { get; set; } = "";
+    public string PublicKey { get; set; } = "";
+    public string MerchantCode { get; set; } = "";
+}
 public class BankOptions { public string BankName { get; set; } = ""; public string AccountName { get; set; } = ""; public string Iban { get; set; } = ""; }
 
 public record GatewayStart(bool Ok, string? Reference = null, string? RedirectUrl = null, string? Error = null);
@@ -30,6 +44,8 @@ public record CheckoutContext(Payment Payment, Booking Booking, Property Propert
 {
     public string ReturnUrl(string outcome = "") => $"{BaseUrl.TrimEnd('/')}/payment/{Payment.Id}{(outcome.Length > 0 ? "?" + outcome : "")}";
     public string WebhookUrl(string provider) => $"{BaseUrl.TrimEnd('/')}/api/payments/webhook/{provider}";
+    /// <summary>The property's city in English, as the BNPL providers expect.</summary>
+    public string CityName => Property.City?.NameEn is { Length: > 0 } en ? en : "Riyadh";
 }
 
 /// <summary>A payment provider. The status is always read back from the provider, never trusted from a redirect or webhook body.</summary>
@@ -38,6 +54,10 @@ public interface IPaymentGateway
     string Key { get; }
     IReadOnlyList<PaymentMethod> Methods { get; }
     bool Linked { get; }
+    /// <summary>Settings still empty (shown to admins so they know which key to paste). Empty once linked.</summary>
+    IReadOnlyList<string> MissingSettings { get; }
+    /// <summary>"test" or "live", judged from the key or address in use; null when not linked.</summary>
+    string? Mode { get; }
     Task<GatewayStart> Start(CheckoutContext c);
     Task<GatewayCheck> Check(Payment p);
     /// <summary>Returns null on success, otherwise an error code.</summary>
@@ -65,6 +85,8 @@ public class MoyasarGateway(IHttpClientFactory http, IOptions<PaymentOptions> op
     public string Key => "moyasar";
     public IReadOnlyList<PaymentMethod> Methods => [PaymentMethod.Card, PaymentMethod.ApplePay];
     public bool Linked => O.SecretKey.Length > 0;
+    public IReadOnlyList<string> MissingSettings => Linked ? [] : ["Payments__Moyasar__SecretKey"];
+    public string? Mode => !Linked ? null : O.SecretKey.StartsWith("sk_live_") ? "live" : "test";
 
     HttpRequestMessage Req(HttpMethod m, string path, object? body = null)
     {
@@ -124,6 +146,8 @@ public class TamaraGateway(IHttpClientFactory http, IOptions<PaymentOptions> opt
     public string Key => "tamara";
     public IReadOnlyList<PaymentMethod> Methods => [PaymentMethod.Tamara];
     public bool Linked => O.ApiToken.Length > 0;
+    public IReadOnlyList<string> MissingSettings => Linked ? [] : ["Payments__Tamara__ApiToken"];
+    public string? Mode => !Linked ? null : O.BaseUrl.Contains("sandbox") ? "test" : "live";
 
     HttpRequestMessage Req(HttpMethod m, string path, object? body = null)
     {
@@ -145,7 +169,7 @@ public class TamaraGateway(IHttpClientFactory http, IOptions<PaymentOptions> opt
             description = $"Deiyar booking {b.Code}", country_code = "SA", payment_type = "PAY_BY_INSTALMENTS", locale = "ar_SA",
             items = new[] { new { reference_id = b.PropertyId.ToString(), type = "Digital", name = c.Property.Title, sku = c.Property.Code, quantity = 1, total_amount = Money(c.Payment.Amount) } },
             consumer = new { first_name = first, last_name = last, phone_number = Http.E164(c.Guest.Phone), email = c.Guest.Email },
-            shipping_address = new { first_name = first, last_name = last, line1 = c.Property.Address, city = "Riyadh", country_code = "SA" },
+            shipping_address = new { first_name = first, last_name = last, line1 = c.Property.Address, city = c.CityName, country_code = "SA" },
             tax_amount = Money(b.Vat), shipping_amount = Money(0),
             merchant_url = new { success = c.ReturnUrl(), failure = c.ReturnUrl("cancelled=1"), cancel = c.ReturnUrl("cancelled=1"), notification = c.WebhookUrl(Key) },
         }));
@@ -162,8 +186,9 @@ public class TamaraGateway(IHttpClientFactory http, IOptions<PaymentOptions> opt
         var status = j.Str("status");
         if (status == "approved")
         {
-            // Approved by the customer: authorise and capture the full amount now, then read the status again next time.
+            // Approved by the customer: authorise, then capture the full amount. Anything short of that stays pending and is read again later.
             using var auth = await http.CreateClient().SendAsync(Req(HttpMethod.Post, $"orders/{p.ProviderReference}/authorise"));
+            if (!auth.IsSuccessStatusCode) { log.LogWarning("Tamara authorise failed: {Status}", (int)auth.StatusCode); return new(PaymentStatus.Pending); }
             using var cap = await http.CreateClient().SendAsync(Req(HttpMethod.Post, "payments/capture", new { order_id = p.ProviderReference, total_amount = Money(p.Amount), shipping_info = new { shipped_at = DateTime.UtcNow.ToString("O"), shipping_company = "N/A" } }));
             return cap.IsSuccessStatusCode ? new(PaymentStatus.Paid, p.ProviderReference) : new(PaymentStatus.Pending);
         }
@@ -190,11 +215,14 @@ public class TabbyGateway(IHttpClientFactory http, IOptions<PaymentOptions> opti
     public string Key => "tabby";
     public IReadOnlyList<PaymentMethod> Methods => [PaymentMethod.Tabby];
     public bool Linked => O.SecretKey.Length > 0 && O.MerchantCode.Length > 0;
+    public IReadOnlyList<string> MissingSettings =>
+        [.. new[] { ("Payments__Tabby__SecretKey", O.SecretKey), ("Payments__Tabby__MerchantCode", O.MerchantCode) }.Where(x => x.Item2.Length == 0).Select(x => x.Item1)];
+    public string? Mode => !Linked ? null : O.SecretKey.StartsWith("sk_test_") ? "test" : "live";
 
-    HttpRequestMessage Req(HttpMethod m, string path, object? body = null)
+    HttpRequestMessage Req(HttpMethod m, string path, object? body = null, bool checkout = false)
     {
         var r = new HttpRequestMessage(m, $"{O.BaseUrl.TrimEnd('/')}/{path}");
-        r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", O.SecretKey);
+        r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", checkout && O.PublicKey.Length > 0 ? O.PublicKey : O.SecretKey);
         if (body != null) r.Content = JsonContent.Create(body);
         return r;
     }
@@ -211,11 +239,11 @@ public class TabbyGateway(IHttpClientFactory http, IOptions<PaymentOptions> opti
                 buyer = new { phone = Http.E164(c.Guest.Phone), email = c.Guest.Email, name = c.Guest.FullName },
                 order = new { reference_id = c.Payment.Id.ToString(), items = new[] { new { title = c.Property.Title, quantity = 1, unit_price = c.Payment.Amount.ToString("0.00"), category = "Travel" } } },
                 buyer_history = new { registered_since = c.Guest.CreatedAt.ToString("O"), loyalty_level = 0 },
-                shipping_address = new { city = "Riyadh", address = c.Property.Address, zip = "00000" },
+                shipping_address = new { city = c.CityName, address = c.Property.Address, zip = "00000" },
             },
             lang = "ar", merchant_code = O.MerchantCode,
             merchant_urls = new { success = c.ReturnUrl(), cancel = c.ReturnUrl("cancelled=1"), failure = c.ReturnUrl("cancelled=1") },
-        }));
+        }, checkout: true));
         if (!res.IsSuccessStatusCode) { log.LogWarning("Tabby checkout failed: {Status}", (int)res.StatusCode); return new(false, Error: "gateway_error"); }
         var j = await res.Content.ReadFromJsonAsync<JsonElement>(Http.Json);
         if (j.Str("status") == "rejected") return new(false, Error: "tabby_rejected");
@@ -254,6 +282,8 @@ public class DemoGateway : IPaymentGateway
     public string Key => "demo";
     public IReadOnlyList<PaymentMethod> Methods => [PaymentMethod.Card, PaymentMethod.ApplePay, PaymentMethod.Tamara, PaymentMethod.Tabby];
     public bool Linked => false;
+    public IReadOnlyList<string> MissingSettings => [];
+    public string? Mode => null;
     public Task<GatewayStart> Start(CheckoutContext c) =>
         Task.FromResult(new GatewayStart(true, "demo_" + c.Payment.Id.ToString("N")[..12], $"{c.BaseUrl.TrimEnd('/')}/payment/demo/{c.Payment.Id}"));
     public Task<GatewayCheck> Check(Payment p) => Task.FromResult(new GatewayCheck(p.Status, p.ProviderPaymentId));

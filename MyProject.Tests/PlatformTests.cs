@@ -103,3 +103,28 @@ public class SeasonTests
         Assert.InRange(diff.TotalHours, 2.99, 3.01);
     }
 }
+
+public class TemplateTextTests
+{
+    static readonly Property Place = new() { Title = "شقة السكينة", CheckInTime = "16:00", CheckOutTime = "11:00", WifiName = "Deiyar", WifiPassword = "pass1", Rooms = 2, SingleBeds = 1, DoubleBeds = 2, Bathrooms = 1 };
+
+    [Fact]
+    public void Fills_guest_booking_and_listing_details()
+    {
+        var b = new Booking { Code = "BK1", CheckIn = new DateOnly(2027, 1, 18), CheckOut = new DateOnly(2027, 1, 20), Guests = 3, Total = 782.5m };
+        var (text, missing) = TemplateText.Render("أهلًا {guest_first} في {property}: {nights} ليالي، {guests} ضيوف، {wifi_name}/{wifi_password}، {beds} أسرّة، {code}",
+            b, Place, new User { FullName = "سلطان الغامدي" }, new User { FullName = "عبدالله الشمري" });
+        Assert.Empty(missing);
+        Assert.Equal("أهلًا سلطان في شقة السكينة: 2 ليالي، 3 ضيوف، Deiyar/pass1، 3 أسرّة، BK1", text);
+    }
+
+    [Fact]
+    public void Reports_missing_listing_details_and_keeps_old_placeholders_working()
+    {
+        var (text, missing) = TemplateText.Render("{guest} — {door_code} — {المكان}", null, Place, new User { FullName = "لمى" }, null);
+        Assert.Equal(["door_code"], missing);
+        Assert.Equal("لمى — {door_code} — شقة السكينة", text);
+        Assert.Contains("door_code", TemplateText.MissingFor(Place));
+        Assert.DoesNotContain("wifi_name", TemplateText.MissingFor(Place));
+    }
+}

@@ -15,10 +15,15 @@ public record CancelReq(string? Reason);
 
 public static class GuestEndpoints
 {
-    public static object BookingView(Booking b) => new
+    public static object BookingView(Booking b) => BookingView(b, null);
+
+    /// <param name="guestCanCancel">False when the unit's policy is strict (no guest cancel or date change); null when not computed.</param>
+    /// <param name="firstStay">Host lists only: true when this is the guest's first (non-cancelled) booking with this host.</param>
+    public static object BookingView(Booking b, bool? guestCanCancel, bool? firstStay = null) => new
     {
+        firstStay,
         b.Id, b.Code, b.CheckIn, b.CheckOut, b.Nights, b.Guests, b.NightPrice, b.Subtotal, b.ServiceFee, b.Vat, b.Deposit,
-        b.ExtraFees, b.Total, b.Refund, b.PaymentMethod, b.Status, b.Notes, b.CreatedAt, b.HostCommission,
+        b.ExtraFees, b.Total, b.Refund, b.PaymentMethod, b.Status, b.Notes, b.CreatedAt, b.HostCommission, guestCanCancel,
         b.CancelledBy, b.CancellationReason, b.CancelledAt, b.CancellationPenalty, b.CancellationCompensation, b.CancellationRuleApplied, b.DepositReleased,
         property = b.Property == null ? null : new
         {
@@ -44,8 +49,9 @@ public static class GuestEndpoints
     {
         var g = app.MapGroup("/api").RequireAuthorization();
 
-        g.MapGet("/favorites", async (ClaimsPrincipal p, AppDb db) =>
-            await db.Favorites.Where(f => f.UserId == p.UserId()).OrderByDescending(f => f.CreatedAt).Select(f => f.Property!).Select(Map.Card).ToListAsync());
+        g.MapGet("/favorites", async (int? page, int? pageSize, HttpContext http, ClaimsPrincipal p, AppDb db) =>
+            await (await db.Favorites.Where(f => f.UserId == p.UserId()).OrderByDescending(f => f.CreatedAt).Page(http, page, pageSize))
+                .Select(f => f.Property!).Select(Map.Card).ToListAsync());
 
         g.MapPost("/favorites/{id:guid}", async (Guid id, ClaimsPrincipal p, AppDb db) =>
         {
@@ -56,7 +62,7 @@ public static class GuestEndpoints
             return new { isFavorite = f == null };
         });
 
-        g.MapPost("/bookings", async (CreateBookingReq req, ClaimsPrincipal p, HttpContext http, AppDb db, PricingService pricing, CancellationService cancellation, PaymentService payments, CouponService coupons, Microsoft.Extensions.Options.IOptions<PaymentOptions> paymentOptions) =>
+        g.MapPost("/bookings", async (CreateBookingReq req, ClaimsPrincipal p, HttpContext http, AppDb db, PricingService pricing, CancellationService cancellation, PaymentService payments, CouponService coupons, Microsoft.Extensions.Options.IOptions<PaymentOptions> paymentOptions, Notifier notify) =>
         {
             // Bank transfer stays in the enum only so older bookings keep their recorded payment method.
             if (req.PaymentMethod == PaymentMethod.BankTransfer) return Results.BadRequest(new { error = "payment_method_unavailable" });
@@ -67,7 +73,7 @@ public static class GuestEndpoints
                 return Results.Json(new { error = "verification_required" }, statusCode: 403);
             var prop = await db.Properties.FindAsync(req.PropertyId);
             if (prop == null || prop.Status != PropertyStatus.Approved) return Results.NotFound();
-            if (req.CheckOut <= req.CheckIn || req.CheckIn < DateOnly.FromDateTime(DateTime.UtcNow)) return Results.BadRequest(new { error = "invalid_dates" });
+            if (req.CheckOut <= req.CheckIn || req.CheckIn < Saudi.Today) return Results.BadRequest(new { error = "invalid_dates" });
             if (req.Guests > prop.Capacity) return Results.BadRequest(new { error = "over_capacity" });
             if (!await pricing.IsAvailable(prop.Id, req.CheckIn, req.CheckOut)) return Results.Conflict(new { error = "not_available" });
 
@@ -100,11 +106,31 @@ public static class GuestEndpoints
             await db.SaveChangesAsync();
             var started = await payments.Start(b, prop, user, PaymentEndpoints.BaseUrl(http, paymentOptions));
             if (!started.Ok) return Results.Json(new { error = started.Error }, statusCode: started.Error is "email_required" or "tabby_rejected" ? 422 : 502);
+            // The host sees the attempt at once (in the app and as a push), before the guest finishes paying.
+            await notify.Send(prop.HostId, "حجز مبدئي بانتظار السداد ⏳",
+                $"الضيف {user.FullName} يحجز الآن، الحجز رقم {b.Code} ({b.CheckIn:yyyy-MM-dd} إلى {b.CheckOut:yyyy-MM-dd}) بانتظار إكمال الدفع.",
+                "booking", $"/host/bookings?booking={b.Id}", external: false, subject: prop.Title);
             return Results.Ok(new { b.Id, b.Code, paymentId = started.Payment!.Id, redirectUrl = started.Payment.RedirectUrl });
         });
 
-        g.MapGet("/bookings", async (ClaimsPrincipal p, AppDb db) =>
-            (await db.Bookings.Where(b => b.GuestId == p.UserId()).WithDetails().OrderByDescending(b => b.CheckIn).ToListAsync()).Select(BookingView));
+        // status (optional): upcoming | past | cancelled, used with page/pageSize by the mobile app's tabs.
+        g.MapGet("/bookings", async (string? status, int? page, int? pageSize, HttpContext http, ClaimsPrincipal p, AppDb db) =>
+        {
+            var mine = db.Bookings.Where(b => b.GuestId == p.UserId());
+            mine = status switch
+            {
+                "upcoming" => mine.Where(b => b.Status == BookingStatus.PendingPayment || b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.CheckedIn)
+                    .OrderBy(b => b.CheckIn),
+                "past" => mine.Where(b => b.Status == BookingStatus.Completed).OrderByDescending(b => b.CheckIn),
+                "cancelled" => mine.Where(b => b.Status == BookingStatus.Cancelled).OrderByDescending(b => b.CheckIn),
+                _ => mine.OrderByDescending(b => b.CheckIn),
+            };
+            var list = await (await mine.Page(http, page, pageSize)).WithDetails().ToListAsync();
+            // Strict policies forbid guest cancellation and date changes; the app hides those actions.
+            var strict = await db.CancellationPolicies.Where(x => !x.GuestCanCancel).Select(x => x.Id).ToListAsync();
+            var defaultStrict = await db.CancellationPolicies.AnyAsync(x => x.IsDefault && x.IsActive && !x.GuestCanCancel);
+            return list.Select(b => BookingView(b, b.Property!.CancellationPolicyId is { } pid ? !strict.Contains(pid) : !defaultStrict));
+        });
 
         g.MapGet("/bookings/{id:guid}", async (Guid id, ClaimsPrincipal p, AppDb db) =>
             await db.Bookings.WithDetails().FirstOrDefaultAsync(b => b.Id == id && (b.GuestId == p.UserId() || b.Property!.HostId == p.UserId()))
@@ -117,6 +143,7 @@ public static class GuestEndpoints
             var b = await db.Bookings.Include(x => x.Property).FirstOrDefaultAsync(x => x.Id == id && (x.GuestId == uid || x.Property!.HostId == uid));
             if (b == null) return Results.NotFound();
             if (b.Status is not (BookingStatus.Confirmed or BookingStatus.PendingPayment)) return Results.BadRequest(new { error = "cannot_cancel" });
+            if (b.GuestId == uid && b.Status == BookingStatus.Confirmed && !await BookingOps.GuestCanCancel(db, b)) return Results.BadRequest(new { error = "cancellation_not_allowed" });
             return Results.Ok(await cancellation.Compute(b, b.Property!, b.GuestId == uid ? CancelledBy.Guest : CancelledBy.Host, DateTime.UtcNow));
         });
 
@@ -124,6 +151,8 @@ public static class GuestEndpoints
         {
             var b = await db.Bookings.Include(x => x.Property).FirstOrDefaultAsync(x => x.Id == id && x.GuestId == p.UserId());
             if (b == null) return Results.NotFound();
+            // A stay already under way can't be cancelled by the guest (support handles early departures).
+            if (b.Status == BookingStatus.Confirmed && b.CheckIn < Saudi.Today) return Results.BadRequest(new { error = "stay_started" });
             return await BookingOps.Cancel(b, CancelledBy.Guest, p.UserId(), req?.Reason, db, cancellation, ledger, notify, payments);
         });
 
@@ -133,6 +162,10 @@ public static class GuestEndpoints
             var b = await db.Bookings.Include(x => x.Property).FirstOrDefaultAsync(x => x.Id == id && x.GuestId == p.UserId());
             if (b == null) return Results.NotFound();
             if (b.Status != BookingStatus.Confirmed) return Results.BadRequest(new { error = "cannot_change" });
+            // Once the stay has started the dates are fixed; new dates must be in the future and in order.
+            if (b.CheckIn <= Saudi.Today) return Results.BadRequest(new { error = "stay_started" });
+            if (!await BookingOps.GuestCanCancel(db, b)) return Results.BadRequest(new { error = "cancellation_not_allowed" });
+            if (req.CheckOut <= req.CheckIn || req.CheckIn < Saudi.Today) return Results.BadRequest(new { error = "invalid_dates" });
             if (!await pricing.IsAvailable(b.PropertyId, req.CheckIn, req.CheckOut, b.Id)) return Results.Conflict(new { error = "not_available" });
             var changeFee = await pricing.Setting("changeFee", 50);
             var q = await pricing.QuoteAsync(b.Property!, req.CheckIn, req.CheckOut);
@@ -168,7 +201,62 @@ public static class GuestEndpoints
             return Results.Ok(new { b.CheckOut, b.Total });
         });
 
-        g.MapPost("/bookings/{id:guid}/review", async (Guid id, ReviewReq req, ClaimsPrincipal p, AppDb db) =>
+        // What this guest wrote about the stay, and what the host wrote about the guest, for one booking.
+        g.MapGet("/bookings/{id:guid}/reviews", async (Guid id, ClaimsPrincipal p, AppDb db) =>
+        {
+            var b = await db.Bookings.FirstOrDefaultAsync(x => x.Id == id && x.GuestId == p.UserId());
+            if (b == null) return Results.NotFound();
+            var mine = await db.Reviews.FirstOrDefaultAsync(r => r.BookingId == id);
+            var host = await db.GuestRatings.Where(r => r.BookingId == id && !r.IsHidden)
+                .Select(r => new { r.Score, r.Comment, r.CreatedAt, r.UpdatedAt, host = r.Host!.FullName }).FirstOrDefaultAsync();
+            return Results.Ok(new
+            {
+                canReview = mine == null && b.Status is BookingStatus.Completed or BookingStatus.CheckedIn,
+                mine = mine == null ? null : new
+                {
+                    mine.Overall, mine.Accuracy, mine.Cleanliness, mine.Facilities, mine.HostScore, mine.Comment, mine.Photos, mine.HostReply,
+                    mine.CreatedAt, mine.UpdatedAt, hidden = mine.IsHidden,
+                    canEdit = !mine.IsHidden && Reviews.CanEdit(mine.CreatedAt), editableUntil = Reviews.EditableUntil(mine.CreatedAt),
+                },
+                hostRating = host,
+            });
+        });
+
+        // The guest changes their review within Reviews.EditDays of posting it.
+        g.MapPut("/bookings/{id:guid}/review", async (Guid id, ReviewReq req, ClaimsPrincipal p, AppDb db) =>
+        {
+            var r = await db.Reviews.FirstOrDefaultAsync(x => x.BookingId == id && x.GuestId == p.UserId());
+            if (r == null) return Results.NotFound(new { error = "review_not_found" });
+            if (r.IsHidden) return Results.BadRequest(new { error = "review_hidden" });
+            if (!Reviews.CanEdit(r.CreatedAt)) return Results.BadRequest(new { error = "edit_window_closed" });
+            int clamp(int v) => Math.Clamp(v, 1, 10);
+            r.Overall = clamp(req.Overall); r.Accuracy = clamp(req.Accuracy); r.Cleanliness = clamp(req.Cleanliness);
+            r.Facilities = clamp(req.Facilities); r.HostScore = clamp(req.HostScore); r.Comment = req.Comment;
+            if (req.Photos != null) r.Photos = req.Photos.Where(u => u.StartsWith("/uploads/") || u.StartsWith("https://res.cloudinary.com/")).Take(6).ToList();
+            r.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            await Reviews.Recalculate(db, r.PropertyId);
+            return Results.Ok();
+        });
+
+        // Everything hosts wrote about this guest (visible to the guest themselves).
+        g.MapGet("/me/ratings", async (HttpContext http, int? page, int? pageSize, ClaimsPrincipal p, AppDb db) =>
+        {
+            var q = db.GuestRatings.Where(r => r.GuestId == p.UserId() && !r.IsHidden);
+            return new
+            {
+                average = Math.Round(await q.AverageAsync(r => (double?)r.Score) ?? 0, 1),
+                count = await q.CountAsync(),
+                items = await (page == null ? q.OrderByDescending(r => r.CreatedAt).Take(50) : await q.OrderByDescending(r => r.CreatedAt).Page(http, page, pageSize)).Select(r => new
+                {
+                    r.Score, r.Comment, r.CreatedAt, r.UpdatedAt, host = r.Host!.FullName, hostAvatar = r.Host.AvatarUrl,
+                    property = db.Bookings.Where(b => b.Id == r.BookingId).Select(b => b.Property!.Title).FirstOrDefault(),
+                    stay = db.Bookings.Where(b => b.Id == r.BookingId).Select(b => new { b.CheckIn, b.CheckOut }).FirstOrDefault(),
+                }).ToListAsync(),
+            };
+        });
+
+        g.MapPost("/bookings/{id:guid}/review", async (Guid id, ReviewReq req, ClaimsPrincipal p, AppDb db, Notifier notify) =>
         {
             var b = await db.Bookings.FirstOrDefaultAsync(x => x.Id == id && x.GuestId == p.UserId());
             if (b == null) return Results.NotFound();
@@ -183,10 +271,9 @@ public static class GuestEndpoints
                 Photos = (req.Photos ?? []).Where(u => u.StartsWith("/uploads/") || u.StartsWith("https://res.cloudinary.com/")).Take(6).ToList(),
             });
             await db.SaveChangesAsync();
+            await Reviews.Recalculate(db, b.PropertyId);
             var prop = (await db.Properties.FindAsync(b.PropertyId))!;
-            prop.ReviewsCount = await db.Reviews.CountAsync(r => r.PropertyId == prop.Id && !r.IsHidden);
-            prop.Rating = Math.Round(await db.Reviews.Where(r => r.PropertyId == prop.Id && !r.IsHidden).AverageAsync(r => (double?)r.Overall) ?? 0, 1);
-            await db.SaveChangesAsync();
+            await notify.Send(prop.HostId, "تقييم جديد ⭐", $"قيّم ضيفك إقامته في {prop.Title}. يمكنك الرد على التقييم وتقييم الضيف أيضًا.", "review", "/host/reviews");
             return Results.Ok();
         });
 
@@ -195,29 +282,6 @@ public static class GuestEndpoints
         // Support tickets moved to SupportEndpoints.
 
         // Conversations, one per other person, with the unit they were about (from the latest message that named one).
-        g.MapGet("/messages", async (ClaimsPrincipal p, AppDb db) =>
-        {
-            var uid = p.UserId();
-            var msgs = await db.Messages.Where(m => m.SenderId == uid || m.ReceiverId == uid)
-                .Include(m => m.Sender).Include(m => m.Receiver).OrderByDescending(m => m.CreatedAt).Take(1000).ToListAsync();
-            var propIds = msgs.Where(m => m.PropertyId != null).Select(m => m.PropertyId!.Value).Distinct().ToList();
-            var props = await db.Properties.Where(x => propIds.Contains(x.Id))
-                .Select(x => new { x.Id, x.Title, x.Code, image = x.Images.OrderBy(i => i.Order).Select(i => i.Url).FirstOrDefault() }).ToDictionaryAsync(x => x.Id);
-            return msgs.GroupBy(m => m.SenderId == uid ? m.ReceiverId : m.SenderId).Select(g =>
-            {
-                var other = g.First().SenderId == uid ? g.First().Receiver! : g.First().Sender!;
-                var pid = g.FirstOrDefault(m => m.PropertyId != null)?.PropertyId;
-                return new
-                {
-                    user = new { other.Id, other.FullName, other.AvatarUrl, other.Role },
-                    property = pid != null && props.TryGetValue(pid.Value, out var pr) ? pr : null,
-                    last = Hidden(g.First()) ? "" : g.First().Body, lastMasked = Hidden(g.First()), lastMine = g.First().SenderId == uid, at = g.First().CreatedAt,
-                    unread = g.Count(m => m.ReceiverId == uid && !m.IsRead),
-                    messages = g.OrderBy(m => m.CreatedAt).Select(m => new { m.Id, Body = Hidden(m) ? "" : m.Body, masked = Hidden(m), m.CreatedAt, mine = m.SenderId == uid, m.IsRead }),
-                };
-            });
-        });
-
         g.MapGet("/messages/status", async (ClaimsPrincipal p, ChatGuard chat) => await chat.Status(p.UserId()));
 
         g.MapPost("/messages", async (MessageReq req, ClaimsPrincipal p, AppDb db, ChatGuard chat, Microsoft.AspNetCore.SignalR.IHubContext<Hubs.NotificationHub> hub) =>

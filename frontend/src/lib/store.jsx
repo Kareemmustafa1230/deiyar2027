@@ -50,32 +50,28 @@ const AuthCtx = createContext(null)
 export const useAuth = () => useContext(AuthCtx)
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => JSON.parse(localStorage.getItem('user') || 'null'))
+  const [user, setUser] = useState(() => {
+    // Co-host sessions no longer exist: a browser still holding one signs in again as itself.
+    if (localStorage.getItem('acting') === '1') { ['token', 'user', 'acting'].forEach((k) => localStorage.removeItem(k)); return null }
+    return JSON.parse(localStorage.getItem('user') || 'null')
+  })
   const [modal, setModal] = useState(null) // { mode, role, resolve }
   const [unread, setUnread] = useState(0)
   const toast = useToast()
   const hubRef = useRef(null)
 
-  const [acting, setActing] = useState(() => localStorage.getItem('acting') === '1')
-  const setSession = useCallback(({ token, user, acting: isActing }) => {
+  const setSession = useCallback(({ token, user }) => {
     localStorage.setItem('token', token)
     localStorage.setItem('user', JSON.stringify(user))
-    if (isActing) localStorage.setItem('acting', '1'); else localStorage.removeItem('acting')
-    setActing(!!isActing)
     setUser(user)
   }, [])
 
   const logout = useCallback(() => {
     localStorage.removeItem('token')
     localStorage.removeItem('user')
-    localStorage.removeItem('acting')
-    setActing(false)
     setUser(null)
   }, [])
 
-  /** Co-host: open the owner's dashboard with a token that acts as them. */
-  const actAs = useCallback(async (hostId) => { setSession(await api.post(`/api/me/act-as/${hostId}`)); }, [setSession])
-  const stopActing = useCallback(async () => { setSession(await api.post('/api/me/act-as/stop')); window.location.assign('/profile') }, [setSession])
 
   const refresh = useCallback(async () => {
     if (!getToken()) return
@@ -125,7 +121,7 @@ export function AuthProvider({ children }) {
   }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <AuthCtx.Provider value={{ user, setSession, logout, refresh, requireAuth, modal, setModal, unread, setUnread, acting, actAs, stopActing }}>
+    <AuthCtx.Provider value={{ user, setSession, logout, refresh, requireAuth, modal, setModal, unread, setUnread }}>
       {children}
     </AuthCtx.Provider>
   )
@@ -156,4 +152,58 @@ export function useFetch(path, deps = []) {
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [load])
   return { ...state, reload: load, setData: (fn) => setState((s) => ({ ...s, data: typeof fn === 'function' ? fn(s.data) : fn })) }
+}
+
+/**
+ * A table that shows one page at a time with a Pager (?page=N, total in the X-Total-Count header).
+ * Works like useFetch (data = this page's rows); changing `path` (the filters) goes back to page 1.
+ */
+export function usePagedTable(path, pageSize = 20) {
+  const [at, setAt] = useState({ path, page: 1 })
+  const page = at.path === path ? at.page : 1
+  const [state, setState] = useState({ data: null, total: 0, loading: true, error: null })
+  const load = useCallback(() => {
+    if (!path) return
+    setState((s) => ({ ...s, loading: true }))
+    return api.page(`${path}${path.includes('?') ? '&' : '?'}page=${page}&pageSize=${pageSize}`)
+      .then((r) => setState({ data: r.items, total: r.total, loading: false, error: null }))
+      .catch((error) => setState({ data: null, total: 0, loading: false, error }))
+  }, [path, page, pageSize])
+  useEffect(() => { load() }, [load])
+  return {
+    ...state, page, pageSize, reload: load,
+    setPage: (p) => { setAt({ path, page: p }); window.scrollTo({ top: 0, behavior: 'smooth' }) },
+    setData: (fn) => setState((s) => ({ ...s, data: typeof fn === 'function' ? fn(s.data) : fn })),
+  }
+}
+
+/**
+ * A list the server sends one page at a time (?page=N, total in the X-Total-Count header).
+ * `path` carries the filters as a query string; changing it starts again from page 1. `more()` appends the next page.
+ */
+export function usePagedFetch(path, pageSize = 20) {
+  const [state, setState] = useState({ items: [], total: 0, page: 0, loading: true, error: false })
+  const request = useRef(0)
+  const load = useCallback(async (page) => {
+    if (!path) return
+    const id = ++request.current
+    setState((s) => ({ ...(page === 1 ? { items: [], total: 0 } : s), page: s.page, loading: true, error: false }))
+    try {
+      const r = await api.page(`${path}${path.includes('?') ? '&' : '?'}page=${page}&pageSize=${pageSize}`)
+      if (id !== request.current) return
+      setState((s) => {
+        const items = page === 1 ? r.items : [...s.items, ...r.items.filter((x) => !s.items.some((y) => y.id === x.id))]
+        return { items, total: r.total, page, loading: false, error: false }
+      })
+    } catch {
+      if (id === request.current) setState((s) => ({ ...s, loading: false, error: true }))
+    }
+  }, [path, pageSize])
+  useEffect(() => { load(1) }, [load])
+  return {
+    ...state,
+    remaining: Math.max(state.total - state.items.length, 0),
+    reload: () => load(1),
+    more: () => load(state.page + 1),
+  }
 }

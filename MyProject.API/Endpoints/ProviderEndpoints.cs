@@ -52,8 +52,8 @@ public static class ProviderEndpoints
             };
         });
 
-        g.MapGet("/services", async (ClaimsPrincipal p, AppDb db) =>
-            await db.Services.Where(s => s.ProviderId == p.UserId()).Include(s => s.Category).OrderBy(s => s.Title).ToListAsync());
+        g.MapGet("/services", async (HttpContext http, int? page, int? pageSize, ClaimsPrincipal p, AppDb db) =>
+            await (await db.Services.Where(s => s.ProviderId == p.UserId()).Include(s => s.Category).OrderBy(s => s.Title).Page(http, page, pageSize)).ToListAsync());
 
         g.MapPost("/services", async (ServiceReq r, ClaimsPrincipal p, AppDb db) =>
         {
@@ -83,7 +83,7 @@ public static class ProviderEndpoints
             return Results.Ok();
         });
 
-        g.MapGet("/bookings", async (string? status, ClaimsPrincipal p, AppDb db) =>
+        g.MapGet("/bookings", async (string? status, HttpContext http, int? page, int? pageSize, ClaimsPrincipal p, AppDb db) =>
         {
             var q = Mine(db, p);
             q = status switch
@@ -93,7 +93,7 @@ public static class ProviderEndpoints
                 "past" => q.Where(s => s.Status == ServiceBookingStatus.Done || s.Status == ServiceBookingStatus.Confirmed || s.Status == ServiceBookingStatus.Rejected || s.Status == ServiceBookingStatus.Cancelled),
                 _ => q,
             };
-            return (await q.Include(s => s.Service).Include(s => s.Host).Include(s => s.Property).OrderBy(s => s.ScheduledAt).ToListAsync()).Select(View);
+            return (await (await q.Include(s => s.Service).Include(s => s.Host).Include(s => s.Property).OrderBy(s => s.ScheduledAt).Page(http, page, pageSize)).ToListAsync()).Select(View);
         });
 
         g.MapPost("/bookings/{id:guid}/{action}", async (Guid id, string action, NoteReq? req, ClaimsPrincipal p, AppDb db, Notifier notify) =>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { BellRing, BookmarkPlus, Copy, Gift, KeyRound, MapPin, Printer, Search as SearchIcon, Share2, Trash2, Users, Wifi } from 'lucide-react'
+import { CHECK_IN_METHODS } from './host/HostGrowth'
+import { BellRing, BookmarkPlus, Copy, Gift, KeyRound, MapPin, Printer, Search as SearchIcon, Share2, Trash2, Wifi } from 'lucide-react'
 import { Empty, Modal, PageLoader, Spinner } from '../components/ui'
 import { api, qs } from '../lib/api'
 import { useAuth, useFetch, useToast } from '../lib/store'
@@ -84,9 +85,16 @@ export function ArrivalGuide({ bookingId }) {
   )
   return (
     <div className="space-y-3 text-sm">
+      {a.checkInMethod && CHECK_IN_METHODS[a.checkInMethod] && <div className="rounded-2xl bg-sand p-4"><span className="text-ink/60">{t('طريقة الدخول: ', 'How to get in: ')}</span><b>{t(...CHECK_IN_METHODS[a.checkInMethod])}</b></div>}
+      {a.access && (a.access.floor != null || a.access.unitNumber) && <div className="rounded-2xl bg-sand p-4"><span className="text-ink/60">{t('الوحدة: ', 'Unit: ')}</span><b>{[a.access.floor == null ? null : a.access.floor === 0 ? t('الأرضي', 'Ground floor') : t(`الدور ${a.access.floor}`, `Floor ${a.access.floor}`), a.access.unitNumber && t(`شقة ${a.access.unitNumber}`, `Apt ${a.access.unitNumber}`)].filter(Boolean).join(' · ')}</b></div>}
+      {a.access && (() => {
+        const ph = [[a.access.buildingPhoto, t('المبنى', 'Building')], [a.access.entrancePhoto, t('المدخل', 'Entrance')], [a.access.doorPhoto, a.access.hasInnerDoor ? t('الباب الخارجي', 'Outer door') : t('الباب', 'Door')], [a.access.innerDoorPhoto, t('الباب الداخلي', 'Inner door')]].filter(([u]) => u)
+        return ph.length > 0 && <div className="grid grid-cols-2 gap-2">{ph.map(([u, l]) => <a key={u} href={u} target="_blank" rel="noreferrer" className="block"><img src={u} alt={l} className="h-28 w-full rounded-xl object-cover" /><div className="mt-1 text-center text-xs text-ink/55">{l}</div></a>)}</div>
+      })()}
       {a.accessCode && <div className="flex items-center justify-between rounded-2xl bg-brand-50 p-4"><span className="flex items-center gap-2"><KeyRound className="size-5 text-brand-700" />{t('رمز الدخول', 'Door code')}</span><b className="text-xl tracking-widest" dir="ltr">{a.accessCode}</b></div>}
       {a.wifiName && <div className="flex items-center justify-between rounded-2xl bg-sand p-4"><span className="flex items-center gap-2"><Wifi className="size-5" />{a.wifiName}</span><b dir="ltr">{a.wifiPassword}</b></div>}
       {a.guide && <div className="whitespace-pre-line rounded-2xl border border-black/5 p-4 leading-7">{a.guide}</div>}
+      {a.checkOutGuide && <div className="whitespace-pre-line rounded-2xl border border-black/5 p-4 leading-7"><b className="mb-1 block">{t('عند المغادرة', 'When you leave')}</b>{a.checkOutGuide}</div>}
       <a className="btn-ghost btn-sm w-full" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${a.lat},${a.lng}`}><MapPin className="size-4" />{t('الاتجاهات في الخرائط', 'Directions')}</a>
       <div className="text-center text-xs text-ink/50">{t(`الدخول ${a.checkInTime} · الخروج ${a.checkOutTime}`, `Check-in ${a.checkInTime} · Check-out ${a.checkOutTime}`)}</div>
     </div>
@@ -126,7 +134,7 @@ export function CouponBox({ propertyId, checkIn, checkOut, value, onChange }) {
   )
 }
 
-/* ---------------- Account extras: referral, push, co-host teams, saved searches ---------------- */
+/* ---------------- Account extras: referral, push, saved searches ---------------- */
 export function ReferralCard() {
   const { data } = useFetch('/api/me/referral')
   const { t, money, date } = useLang()
@@ -186,26 +194,6 @@ export function PushCard() {
   )
 }
 
-export function TeamsCard() {
-  const { data } = useFetch('/api/me/teams')
-  const { actAs } = useAuth()
-  const { t } = useLang()
-  if (!data?.length) return null
-  return (
-    <div className="card p-6">
-      <h2 className="flex items-center gap-2 text-lg font-semibold"><Users className="size-5 text-brand-600" />{t('الحسابات التي تديرها', 'Hosts you help')}</h2>
-      <div className="mt-4 space-y-2">
-        {data.map((h) => (
-          <div key={h.hostId} className="flex items-center justify-between rounded-2xl bg-sand p-3">
-            <span className="font-medium">{h.fullName}</span>
-            <button className="btn-primary btn-sm" onClick={async () => { await actAs(h.hostId); window.location.assign('/host') }}>{t('إدارة الحساب', 'Manage')}</button>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 export function SavedSearchesCard() {
   const { data, reload } = useFetch('/api/me/saved-searches')
   const { t, date } = useLang()
@@ -230,7 +218,7 @@ export function AccountExtras() {
   return (
     <div className="mt-6 grid gap-6 lg:grid-cols-2">
       <ReferralCard />
-      <div className="space-y-6"><PushCard /><TeamsCard /><SavedSearchesCard /></div>
+      <div className="space-y-6"><PushCard /><SavedSearchesCard /></div>
     </div>
   )
 }

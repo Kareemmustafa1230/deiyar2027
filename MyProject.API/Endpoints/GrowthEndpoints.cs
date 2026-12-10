@@ -7,19 +7,25 @@ using MyProject.API.Services;
 
 namespace MyProject.API.Endpoints;
 
+public record DeviceReq(string Token, string? Platform, string? App = null);
 public record PushSubReq(string Endpoint, string P256dh, string Auth);
 public record SavedSearchReq(string Name, string Query);
-public record TeamAddReq(string Phone);
 public record FeedReq(string Name, string Url);
-public record ExtrasReq(string? TourismLicense, DateOnly? TourismLicenseExpiry, string? AccessCode, string? WifiName, string? WifiPassword, string? ArrivalGuide, Guid? AutoCleaningServiceId);
-public record TemplateReq(string Name, TemplateTrigger Trigger, string Body, Guid? PropertyId, bool IsActive);
+/// <remarks>The last five are optional: null leaves them as they are, so older clients (the website) don't clear them.</remarks>
+public record ExtrasReq(string? TourismLicense, DateOnly? TourismLicenseExpiry, string? AccessCode, string? WifiName, string? WifiPassword, string? ArrivalGuide, Guid? AutoCleaningServiceId,
+    string? CheckInMethod = null, string? CheckOutGuide = null, string? CheckInTime = null, string? CheckOutTime = null, int? CancellationPolicyId = null,
+    AccessReq? Access = null);
+/// <summary>Unit access (floor, unit number, photos). Sent as a whole; empty strings clear a photo.</summary>
+public record AccessReq(int? Floor, string? UnitNumber, string? BuildingPhoto, string? EntrancePhoto, string? DoorPhoto, bool HasInnerDoor, string? InnerDoorPhoto);
+public record TemplateReq(string Name, TemplateTrigger Trigger, string Body, Guid? PropertyId, bool IsActive, List<Guid>? PropertyIds = null, int OffsetDays = 0, string? SendTime = null);
+public record TemplateRenderReq(string Body, Guid? BookingId, Guid? PropertyId, Guid? GuestId);
 public record CouponReq(string Code, CouponKind Kind, decimal Value, decimal? MaxDiscount, decimal MinSubtotal, CouponFunding FundedBy, Guid? PropertyId,
     DateTime? StartsAt, DateTime? EndsAt, int? MaxUses, int MaxUsesPerUser, bool IsActive, string? Note);
 public record ContentReq(string TitleAr, string TitleEn, string BodyAr, string BodyEn);
 public record FaqReq(string QuestionAr, string QuestionEn, string AnswerAr, string AnswerEn, string Audience, int Order);
 public record PermissionsReq(string[]? Sections);
 
-/// <summary>Growth and operations features: push, saved searches, referrals, co-hosts, iCal, arrival guide, ZATCA invoices, coupons, analytics, CMS.</summary>
+/// <summary>Growth and operations features: push, saved searches, referrals, iCal, arrival guide, ZATCA invoices, coupons, analytics, CMS.</summary>
 public static class GrowthEndpoints
 {
     public static readonly Dictionary<string, string> DefaultSettings = new()
@@ -54,8 +60,6 @@ public static class GrowthEndpoints
         await db.SaveChangesAsync();
     }
 
-    static Guid RealUser(ClaimsPrincipal p) => p.FindFirstValue("actor") is { } a ? Guid.Parse(a) : p.UserId();
-
     public static void MapGrowth(this WebApplication app)
     {
         var api = app.MapGroup("/api");
@@ -79,13 +83,33 @@ public static class GrowthEndpoints
         me.MapPost("/push", async (PushSubReq r, ClaimsPrincipal p, AppDb db) =>
         {
             if (string.IsNullOrWhiteSpace(r.Endpoint) || !r.Endpoint.StartsWith("https://")) return Results.BadRequest();
-            var uid = RealUser(p);
+            var uid = p.UserId();
             var existing = await db.PushSubscriptions.FirstOrDefaultAsync(s => s.Endpoint == r.Endpoint);
             if (existing != null) { existing.UserId = uid; existing.P256dh = r.P256dh; existing.Auth = r.Auth; }
             else db.PushSubscriptions.Add(new PushSubscription { UserId = uid, Endpoint = r.Endpoint, P256dh = r.P256dh, Auth = r.Auth });
             await db.SaveChangesAsync();
             return Results.Ok();
         });
+        // Mobile apps: register this phone's Firebase token after login (and whenever it changes), remove it on logout.
+        me.MapPost("/devices", async (DeviceReq r, ClaimsPrincipal p, AppDb db) =>
+        {
+            var token = (r.Token ?? "").Trim();
+            if (token.Length is < 20 or > 512) return Results.BadRequest(new { error = "invalid_token" });
+            var platform = r.Platform?.ToLowerInvariant() is "ios" or "android" ? r.Platform.ToLowerInvariant() : "other";
+            var app = r.App?.ToLowerInvariant() == "host" ? "host" : "guest";
+            // A token belongs to one phone; if someone else logs in on it, it moves to them.
+            var d = await db.DeviceTokens.FirstOrDefaultAsync(x => x.Token == token);
+            if (d == null) db.DeviceTokens.Add(d = new DeviceToken { Token = token });
+            d.UserId = p.UserId(); d.Platform = platform; d.App = app; d.LastSeenAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            return Results.Ok();
+        });
+        me.MapPost("/devices/remove", async (DeviceReq r, ClaimsPrincipal p, AppDb db) =>
+        {
+            await db.DeviceTokens.Where(x => x.Token == r.Token && x.UserId == p.UserId()).ExecuteDeleteAsync();
+            return Results.Ok();
+        });
+
         me.MapPost("/push/remove", async (PushSubReq r, AppDb db) => { await db.PushSubscriptions.Where(s => s.Endpoint == r.Endpoint).ExecuteDeleteAsync(); return Results.Ok(); });
 
         me.MapGet("/saved-searches", async (ClaimsPrincipal p, AppDb db) => await db.SavedSearches.Where(s => s.UserId == p.UserId()).OrderByDescending(s => s.CreatedAt).ToListAsync());
@@ -103,29 +127,12 @@ public static class GrowthEndpoints
 
         me.MapGet("/referral", async (ClaimsPrincipal p, AppDb db, ReferralService referrals) =>
         {
-            var u = (await db.Users.FindAsync(RealUser(p)))!;
+            var u = (await db.Users.FindAsync(p.UserId()))!;
             var code = await referrals.EnsureCode(u);
             var invited = await db.Users.Where(x => x.ReferredById == u.Id).Select(x => new { x.FullName, x.CreatedAt, x.ReferralRewarded }).ToListAsync();
             var coupons = await db.Coupons.Where(c => c.UserId == u.Id && c.IsActive && c.UsedCount < (c.MaxUses ?? int.MaxValue) && (c.EndsAt == null || c.EndsAt > DateTime.UtcNow))
                 .Select(c => new { c.Code, c.Value, c.Kind, c.EndsAt, c.Note }).ToListAsync();
             return Results.Ok(new { code, invited, coupons, welcomePercent = (await db.Settings.FindAsync("referral.welcomePercent"))?.Value });
-        });
-
-        // Co-host: the hosts I help, and switching into their account.
-        me.MapGet("/teams", async (ClaimsPrincipal p, AppDb db) =>
-            await db.HostTeam.Where(t => t.MemberId == RealUser(p)).Select(t => new { t.HostId, t.Host!.FullName, t.Host.AvatarUrl }).ToListAsync());
-        me.MapPost("/act-as/{hostId:guid}", async (Guid hostId, ClaimsPrincipal p, AppDb db, TokenService tokens) =>
-        {
-            var uid = RealUser(p);
-            if (!await db.HostTeam.AnyAsync(t => t.HostId == hostId && t.MemberId == uid)) return Results.NotFound();
-            var member = (await db.Users.FindAsync(uid))!;
-            var host = (await db.Users.FindAsync(hostId))!;
-            return Results.Ok(new { token = tokens.Create(member, actingHost: hostId), user = host.ToDto() with { FullName = $"{host.FullName} · {member.FullName}" }, acting = true });
-        });
-        me.MapPost("/act-as/stop", async (ClaimsPrincipal p, AppDb db, TokenService tokens) =>
-        {
-            var u = (await db.Users.FindAsync(RealUser(p)))!;
-            return Results.Ok(new { token = tokens.Create(u), user = u.ToDto() });
         });
 
         // ---------- Booking documents (guest, owner or admin) ----------
@@ -171,7 +178,15 @@ public static class GrowthEndpoints
             {
                 open, opensOn = b.CheckIn, checkInTime = x.CheckInTime, checkOutTime = x.CheckOutTime, address = x.Address, lat = x.Lat, lng = x.Lng,
                 accessCode = open ? x.AccessCode : null, wifiName = open ? x.WifiName : null, wifiPassword = open ? x.WifiPassword : null,
-                guide = open ? x.ArrivalGuide : null, hasGuide = x.AccessCode != null || x.ArrivalGuide != null || x.WifiName != null,
+                guide = open ? x.ArrivalGuide : null, checkOutGuide = open ? x.CheckOutGuide : null,
+                // How the guest gets in is not secret, so it shows before check-in day too.
+                checkInMethod = x.CheckInMethod,
+                access = open ? new
+                {
+                    floor = x.AccessFloor, unitNumber = x.AccessUnitNumber, buildingPhoto = x.AccessBuildingPhoto, entrancePhoto = x.AccessEntrancePhoto,
+                    doorPhoto = x.AccessDoorPhoto, hasInnerDoor = x.AccessHasInnerDoor, innerDoorPhoto = x.AccessHasInnerDoor ? x.AccessInnerDoorPhoto : null,
+                } : null,
+                hasGuide = x.AccessCode != null || x.ArrivalGuide != null || x.WifiName != null || x.CheckOutGuide != null || x.AccessBuildingPhoto != null || x.AccessUnitNumber != null,
             });
         }).RequireAuthorization();
 
@@ -189,25 +204,6 @@ public static class GrowthEndpoints
         // ---------- Host ----------
         var host = app.MapGroup("/api/host").RequireAuthorization(pol => pol.RequireRole("Host"));
 
-        host.MapGet("/team", async (ClaimsPrincipal p, AppDb db) =>
-            await db.HostTeam.Where(t => t.HostId == p.UserId()).Select(t => new { t.MemberId, t.Member!.FullName, t.Member.Phone, t.CreatedAt }).ToListAsync());
-        host.MapPost("/team", async (TeamAddReq r, ClaimsPrincipal p, AppDb db, Notifier notify) =>
-        {
-            var phone = AuthEndpoints.Normalize(r.Phone);
-            var member = await db.Users.FirstOrDefaultAsync(u => u.Phone == phone && u.IsActive);
-            if (member == null) return Results.NotFound(new { error = "not_registered" });
-            var hostId = p.UserId();
-            if (member.Id == hostId) return Results.BadRequest(new { error = "self" });
-            if (await db.HostTeam.AnyAsync(t => t.HostId == hostId && t.MemberId == member.Id)) return Results.Conflict(new { error = "already_member" });
-            if (await db.HostTeam.CountAsync(t => t.HostId == hostId) >= 10) return Results.BadRequest(new { error = "too_many" });
-            db.HostTeam.Add(new HostTeamMember { HostId = hostId, MemberId = member.Id });
-            await db.SaveChangesAsync();
-            var owner = await db.Users.FindAsync(hostId);
-            await notify.Send(member.Id, "انضممت لفريق مضيف", $"{owner!.FullName} أضافك مساعدًا لإدارة وحداته. افتح حسابك ← الفرق للدخول.", "team", "/profile", external: true);
-            return Results.Ok();
-        });
-        host.MapDelete("/team/{memberId:guid}", async (Guid memberId, ClaimsPrincipal p, AppDb db) =>
-        { await db.HostTeam.Where(t => t.HostId == p.UserId() && t.MemberId == memberId).ExecuteDeleteAsync(); return Results.Ok(); });
 
         host.MapGet("/properties/{id:guid}/extras", async (Guid id, ClaimsPrincipal p, HttpContext http, AppDb db) =>
         {
@@ -217,6 +213,12 @@ public static class GrowthEndpoints
             return Results.Ok(new
             {
                 x.TourismLicense, x.TourismLicenseExpiry, x.AccessCode, x.WifiName, x.WifiPassword, x.ArrivalGuide, x.AutoCleaningServiceId,
+                x.CheckInMethod, x.CheckOutGuide, x.CheckInTime, x.CheckOutTime, x.CancellationPolicyId,
+                access = new
+                {
+                    floor = x.AccessFloor, unitNumber = x.AccessUnitNumber, buildingPhoto = x.AccessBuildingPhoto, entrancePhoto = x.AccessEntrancePhoto,
+                    doorPhoto = x.AccessDoorPhoto, hasInnerDoor = x.AccessHasInnerDoor, innerDoorPhoto = x.AccessInnerDoorPhoto,
+                },
                 icalUrl = $"{site}/api/ical/{x.Id}/{x.IcalToken}.ics",
                 feeds = await db.CalendarFeeds.Where(f => f.PropertyId == id).OrderBy(f => f.Id).ToListAsync(),
                 cleaningServices = await db.Services.Where(s => s.IsActive).OrderBy(s => s.Price).Select(s => new { s.Id, s.Title, s.Price, provider = s.Provider!.FullName }).Take(50).ToListAsync(),
@@ -230,6 +232,35 @@ public static class GrowthEndpoints
             x.TourismLicense = Clean(r.TourismLicense, 40); x.TourismLicenseExpiry = r.TourismLicenseExpiry;
             x.AccessCode = Clean(r.AccessCode, 60); x.WifiName = Clean(r.WifiName, 60); x.WifiPassword = Clean(r.WifiPassword, 60);
             x.ArrivalGuide = Clean(r.ArrivalGuide, 4000);
+            if (r.CheckInMethod != null)
+            {
+                var m = Clean(r.CheckInMethod, 20);
+                if (m != null && m is not ("SmartLock" or "Keypad" or "KeyBox" or "Reception" or "HostMeets")) return Results.BadRequest(new { error = "invalid_method" });
+                x.CheckInMethod = m;
+            }
+            if (r.CheckOutGuide != null) x.CheckOutGuide = Clean(r.CheckOutGuide, 4000);
+            if (r.Access is { } a)
+            {
+                // Photos must be our own uploads, never an outside link.
+                static bool Ours(string? u) => string.IsNullOrWhiteSpace(u) || u.StartsWith("/uploads/") || u.StartsWith("https://res.cloudinary.com/");
+                if (!Ours(a.BuildingPhoto) || !Ours(a.EntrancePhoto) || !Ours(a.DoorPhoto) || !Ours(a.InnerDoorPhoto)) return Results.BadRequest(new { error = "invalid_files" });
+                if (a.Floor is < -5 or > 200) return Results.BadRequest(new { error = "invalid_floor" });
+                x.AccessFloor = a.Floor; x.AccessUnitNumber = Clean(a.UnitNumber, 20);
+                x.AccessBuildingPhoto = Clean(a.BuildingPhoto, 500); x.AccessEntrancePhoto = Clean(a.EntrancePhoto, 500); x.AccessDoorPhoto = Clean(a.DoorPhoto, 500);
+                x.AccessHasInnerDoor = a.HasInnerDoor; x.AccessInnerDoorPhoto = a.HasInnerDoor ? Clean(a.InnerDoorPhoto, 500) : null;
+            }
+            static bool Time(string? t) => t != null && TimeOnly.TryParse(t, out _);
+            if (r.CheckInTime != null) { if (!Time(r.CheckInTime)) return Results.BadRequest(new { error = "invalid_time" }); x.CheckInTime = TimeOnly.Parse(r.CheckInTime).ToString("HH:mm"); }
+            if (r.CheckOutTime != null) { if (!Time(r.CheckOutTime)) return Results.BadRequest(new { error = "invalid_time" }); x.CheckOutTime = TimeOnly.Parse(r.CheckOutTime).ToString("HH:mm"); }
+            if (r.CancellationPolicyId is { } pid && pid != x.CancellationPolicyId)
+            {
+                var policy = await db.CancellationPolicies.Include(c => c.Rules).FirstOrDefaultAsync(c => c.Id == pid && c.IsActive);
+                if (policy == null) return Results.BadRequest(new { error = "invalid_policy" });
+                // Same text and badge as the listing form: "Free cancellation" = full refund on the guest's earliest rule.
+                x.CancellationPolicyId = policy.Id;
+                x.CancellationPolicy = $"{policy.NameAr}: {policy.Description}";
+                x.FreeCancellation = policy.Rules.Any(rr => rr.CancelledBy == CancelledBy.Guest && rr.RefundPercent >= 100);
+            }
             x.AutoCleaningServiceId = r.AutoCleaningServiceId is { } sid && await db.Services.AnyAsync(s => s.Id == sid && s.IsActive) ? sid : null;
             await db.SaveChangesAsync();
             return Results.Ok();
@@ -260,7 +291,33 @@ public static class GrowthEndpoints
             return Results.Ok();
         });
 
-        host.MapGet("/templates", async (ClaimsPrincipal p, AppDb db) => await db.MessageTemplates.Where(t => t.HostId == p.UserId()).OrderBy(t => t.Trigger).ToListAsync());
+        host.MapGet("/templates", async (ClaimsPrincipal p, AppDb db) =>
+        {
+            var uid = p.UserId();
+            // A host starts with the common replies so the page is never empty on first visit.
+            if (!await db.MessageTemplates.AnyAsync(t => t.HostId == uid))
+            {
+                db.MessageTemplates.AddRange(TemplateText.Defaults.Select(d => new MessageTemplate { HostId = uid, Name = d.Name, Body = d.Body, Trigger = TemplateTrigger.Manual }));
+                await db.SaveChangesAsync();
+            }
+            return await db.MessageTemplates.Where(t => t.HostId == uid).OrderByDescending(t => t.UpdatedAt).ToListAsync();
+        });
+        // Each listing with the placeholder values it is missing, for the "add missing details" warnings.
+        host.MapGet("/templates/listings", async (ClaimsPrincipal p, AppDb db) =>
+            (await db.Properties.Include(x => x.Images).Include(x => x.District).Where(x => x.HostId == p.UserId()).OrderBy(x => x.Title).ToListAsync())
+                .Select(x => new { x.Id, x.Title, image = x.Images.OrderBy(i => i.Order).Select(i => i.Url).FirstOrDefault(), missing = TemplateText.MissingFor(x) }));
+        // Fills a reply for one conversation; the same text the scheduler would send.
+        host.MapPost("/templates/render", async (TemplateRenderReq r, ClaimsPrincipal p, AppDb db) =>
+        {
+            var uid = p.UserId();
+            var b = r.BookingId is { } bid ? await db.Bookings.Include(x => x.Property).ThenInclude(x => x!.City).Include(x => x.Property).ThenInclude(x => x!.District).Include(x => x.Guest)
+                .FirstOrDefaultAsync(x => x.Id == bid && x.Property!.HostId == uid) : null;
+            var prop = b?.Property ?? (r.PropertyId is { } pid ? await db.Properties.Include(x => x.City).Include(x => x.District).FirstOrDefaultAsync(x => x.Id == pid && x.HostId == uid) : null);
+            var guest = b?.Guest ?? (r.GuestId is { } gid ? await db.Users.FirstOrDefaultAsync(u => u.Id == gid) : null);
+            var host = await db.Users.FirstAsync(u => u.Id == uid);
+            var (text, missing) = TemplateText.Render(r.Body ?? "", b, prop, guest, host);
+            return Results.Ok(new { text, missing });
+        });
         host.MapPost("/templates", async (TemplateReq r, ClaimsPrincipal p, AppDb db) =>
         {
             if (string.IsNullOrWhiteSpace(r.Body)) return Results.BadRequest(new { error = "body_required" });
@@ -342,7 +399,17 @@ public static class GrowthEndpoints
         // ---------- Admin ----------
         var admin = app.MapGroup("/api/admin").RequireAuthorization(pol => pol.RequireRole("Admin"));
 
-        admin.MapGet("/coupons", async (AppDb db) => await db.Coupons.OrderByDescending(c => c.CreatedAt).Take(300).ToListAsync());
+        // campaigns=true: only campaign codes (personal referral codes are counted in /coupons/personal-stats).
+        admin.MapGet("/coupons", async (bool? campaigns, HttpContext http, int? page, int? pageSize, AppDb db) =>
+        {
+            var q = db.Coupons.Where(c => campaigns != true || c.UserId == null).OrderByDescending(c => c.CreatedAt);
+            return page == null ? await q.Take(300).ToListAsync() : await (await q.Page(http, page, pageSize)).ToListAsync();
+        });
+        admin.MapGet("/coupons/personal-stats", async (AppDb db) => new
+        {
+            count = await db.Coupons.CountAsync(c => c.UserId != null),
+            used = await db.Coupons.CountAsync(c => c.UserId != null && c.UsedCount > 0),
+        });
         admin.MapPost("/coupons", async (CouponReq r, AppDb db, AuditService audit) =>
         {
             var code = CouponService.Normalize(r.Code);
@@ -391,7 +458,7 @@ public static class GrowthEndpoints
         });
 
         // Accounts sharing one device or network: a common sign of fake reviews, coupon abuse or banned users coming back.
-        admin.MapGet("/duplicates", async (AppDb db) =>
+        admin.MapGet("/duplicates", async (HttpContext http, int? page, int? pageSize, AppDb db) =>
         {
             var since = DateTime.UtcNow.AddDays(-90);
             var events = await db.LoginEvents.Where(e => e.At >= since).Select(e => new { e.UserId, e.DeviceId, e.Ip }).Distinct().ToListAsync();
@@ -401,7 +468,8 @@ public static class GrowthEndpoints
                 .Select(g => Group("device", g.Key[..Math.Min(8, g.Key.Length)] + "…", g.Select(x => x.UserId)));
             var byIp = events.Where(e => e.Ip != null).GroupBy(e => e.Ip!).Where(g => g.Select(x => x.UserId).Distinct().Count() > 2)
                 .Select(g => Group("ip", g.Key, g.Select(x => x.UserId)));
-            return byDevice.Concat(byIp).Take(100);
+            var groups = byDevice.Concat(byIp).ToList();
+            return page == null ? groups.Take(100) : groups.PageList(http, page, pageSize);
         });
 
         admin.MapGet("/content", async (AppDb db) => await db.ContentPages.OrderBy(p => p.Key).ToListAsync());
@@ -456,7 +524,12 @@ public static class GrowthEndpoints
     static void Apply(MessageTemplate t, TemplateReq r)
     {
         t.Name = (r.Name ?? "").Trim() is { Length: > 0 } n ? n[..Math.Min(n.Length, 60)] : r.Trigger.ToString();
-        t.Trigger = r.Trigger; t.Body = r.Body.Trim()[..Math.Min(r.Body.Trim().Length, 2000)]; t.PropertyId = r.PropertyId; t.IsActive = r.IsActive;
+        t.Trigger = r.Trigger; t.Body = r.Body.Trim()[..Math.Min(r.Body.Trim().Length, 2000)]; t.IsActive = r.IsActive;
+        t.PropertyIds = r.PropertyIds is { Count: > 0 } ids ? ids.Distinct().ToList() : r.PropertyId is { } one ? [one] : [];
+        t.PropertyId = t.PropertyIds.Count == 1 ? t.PropertyIds[0] : null;
+        t.OffsetDays = Math.Clamp(r.OffsetDays, -14, 14);
+        t.SendTime = r.SendTime is { Length: 5 } st && TimeOnly.TryParseExact(st, "HH:mm", out _) ? st : null;
+        t.UpdatedAt = DateTime.UtcNow;
     }
 
     static void Apply(Coupon c, CouponReq r, string code)

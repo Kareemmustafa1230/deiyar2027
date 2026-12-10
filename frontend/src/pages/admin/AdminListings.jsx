@@ -3,9 +3,9 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { CheckCircle2, EyeOff, ExternalLink, Search, ShieldCheck, Sparkles, Trash2, X, XCircle } from 'lucide-react'
 import { DashHeader, Table } from '../../components/DashLayout'
 import { Confirm, Img, StatusBadge, Tabs } from '../../components/ui'
-import { Drawer, EmptyRow, FileGrid, KV, Loadable, Pill, ReasonModal, Section, StatusPill, Timeline, errorText, useDebounced, verificationStatus } from '../../components/kit'
+import { Drawer, EmptyRow, FileGrid, KV, Loadable, Pill, ReasonModal, Section, StatusPill, Timeline, errorText, useDebounced, verificationStatus, Pager } from '../../components/kit'
 import { api, qs } from '../../lib/api'
-import { useFetch, useToast } from '../../lib/store'
+import { useFetch, useToast, usePagedTable } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
 
 const docKind = { Permit: ['تصريح', 'Permit'], Ownership: ['ملكية', 'Ownership'], Other: ['أخرى', 'Other'] }
@@ -85,7 +85,7 @@ export function AdminProperties() {
   const [status, setStatus] = useState(params.get('id') ? '' : 'Pending')
   const [q, setQ] = useState('')
   const dq = useDebounced(q)
-  const st = useFetch('/api/admin/properties' + qs({ status, q: dq }), [status, dq])
+  const st = usePagedTable('/api/admin/properties' + qs({ status, q: dq }))
   const { t, money, date } = useLang()
   const toast = useToast()
   const [del, setDel] = useState(null)
@@ -116,6 +116,7 @@ export function AdminProperties() {
             ])} />
         )}
       </Loadable>
+      <Pager page={st.page} total={st.total} pageSize={st.pageSize} onChange={st.setPage} />
       <Drawer open={!!open} onClose={() => setOpen(null)} wide title={t('مراجعة الوحدة', 'Review unit')}>{open && <ReviewPanel id={open} onChanged={st.reload} />}</Drawer>
       <Confirm open={!!del} onClose={() => setDel(null)} danger title={t('حذف الوحدة نهائياً؟', 'Delete permanently?')} text={del?.title}
         onConfirm={async () => { try { await api.del(`/api/admin/properties/${del.id}`); st.reload() } catch (e) { toast(errorText(e, t), 'error') } }} />

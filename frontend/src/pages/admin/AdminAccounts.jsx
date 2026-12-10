@@ -8,7 +8,7 @@ import {
 } from '../../components/kit'
 import { roleText } from './AdminSupport'
 import { api, qs } from '../../lib/api'
-import { useFetch, useToast } from '../../lib/store'
+import { useFetch, useToast, usePagedTable } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
 import Select from '../../components/Select'
 
@@ -102,7 +102,7 @@ export function AdminUsers() {
   const [deleted, setDeleted] = useState(false)
   const [q, setQ] = useState('')
   const dq = useDebounced(q)
-  const st = useFetch('/api/admin/users' + qs({ role, q: dq, verification, deleted }), [role, dq, verification, deleted])
+  const st = usePagedTable('/api/admin/users' + qs({ role, q: dq, verification, deleted }))
   const { t, date } = useLang()
   const toast = useToast()
   const [create, setCreate] = useState(null)
@@ -140,6 +140,7 @@ export function AdminUsers() {
             ])} />
         )}
       </Loadable>
+      <Pager page={st.page} total={st.total} pageSize={st.pageSize} onChange={st.setPage} />
       <Drawer open={!!open} onClose={() => setOpen(null)} wide title={t('تفاصيل الحساب', 'Account details')}>{open && <UserPanel id={open} onChanged={st.reload} />}</Drawer>
       <Modal open={!!create} onClose={() => setCreate(null)} title={t('إنشاء حساب', 'Create account')}>
         {create && (

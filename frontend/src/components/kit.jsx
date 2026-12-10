@@ -16,11 +16,15 @@ const errors = {
   message_required: ['اكتب رسالة', 'Write a message'],
   subject_and_message_required: ['اكتب الموضوع والرسالة', 'Subject and message are required'],
   already_verified: ['حسابك موثّق مسبقًا', 'Already verified'],
+  hidden_by_admin: ['الإدارة أخفت هذه الوحدة، ولا تظهر إلا بموافقتها. عدّلها ثم تواصل مع الدعم.', 'The admin hid this unit; only the admin can show it again.'],
+  not_approved: ['الوحدة لم تُعتمد بعد من الإدارة', 'The unit is not approved yet'],
   already_pending: ['لديك طلب قيد المراجعة', 'A request is already under review'],
   document_expired: ['المستند منتهي', 'Document expired'],
   document_required: ['ارفع صورة الهوية', 'Upload the document'],
   missing_fields: ['أكمل البيانات المطلوبة', 'Fill in the required fields'],
   already_decided: ['صدر القرار مسبقًا', 'Already decided'],
+  cancellation_not_allowed: ['سياسة الإلغاء لهذه الوحدة صارمة: لا يمكن إلغاء الحجز أو تغيير موعده', 'This unit has a strict policy: the booking can’t be cancelled or changed'],
+  stay_started: ['الإقامة بدأت بالفعل', 'The stay has already started'],
   cannot_change_self: ['لا يمكنك تعديل حسابك من هنا', 'You cannot change your own account'],
   cannot_delete_admin: ['لا يمكن حذف حساب مسؤول', 'Admin accounts cannot be deleted'],
   has_active_bookings: ['توجد حجوزات حالية أو قادمة', 'There are active or upcoming bookings'],
@@ -277,7 +281,7 @@ export const verificationStatus = {
   Approved: ['مقبول', 'Approved', 'green'],
 }
 export const claimStatus = {
-  UnderReview: ['تحت المراجعة', 'Under review', 'amber'], Approved: ['مقبول', 'Approved', 'green'], PartiallyApproved: ['قُبل جزئيًا', 'Partially approved', 'blue'], Rejected: ['مرفوض', 'Rejected', 'red'],
+  UnderReview: ['تحت المراجعة', 'Under review', 'amber'], NeedsInfo: ['مطلوب معلومات إضافية', 'More info needed', 'amber'], Approved: ['مقبول', 'Approved', 'green'], PartiallyApproved: ['قُبل جزئيًا', 'Partially approved', 'blue'], Rejected: ['مرفوض', 'Rejected', 'red'],
 }
 export const transferStatus = {
   Pending: ['ينتظر', 'Pending', 'amber'], Processing: ['جاري', 'Processing', 'blue'], Paid: ['تم التحويل', 'Paid', 'green'], Failed: ['فشل', 'Failed', 'red'], Cancelled: ['ملغي', 'Cancelled', 'gray'],

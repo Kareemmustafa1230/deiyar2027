@@ -21,16 +21,26 @@ export function useInboxPrefs(userId) {
   return [prefs, update]
 }
 
+/** A quick reply has a short title (shown on its card) and the text that goes into the message box. */
+export const normalizeReply = (r) => (typeof r === 'string' ? { title: r.split(/[.،,!؟?\n]/)[0].slice(0, 40), text: r } : { title: r.title || r.text.slice(0, 40), text: r.text })
+
+/** Fills {الاسم}/{name} with the other person's first name and {المكان}/{place} with the listing title. */
+export const fillReply = (text, { name = '', place = '' } = {}) => text
+  .replace(/\{(الاسم|name)\}/g, name).replace(/\{(المكان|place)\}/g, place).replace(/\s+([،,.])/g, '$1').replace(/ {2,}/g, ' ').trim()
+
 export const defaultQuickReplies = (isHost, t) => (isHost
   ? [
-    t('أهلًا وسهلًا بك. كيف يمكنني مساعدتك؟', 'Hello and welcome! How can I help?'),
-    t('شكرًا لتواصلك، سأتأكد من التفاصيل وأرد عليك قريبًا.', 'Thanks for reaching out. I will check the details and reply soon.'),
-    t('أهلًا بك، ونتمنى لك إقامة سعيدة.', 'Thank you for staying with us. We hope you enjoy your stay.'),
+    { title: t('رسالة ترحيب', 'Welcome message'), text: t('أهلًا {الاسم}، يسعدنا استضافتك في {المكان}. إذا كان لديك أي سؤال قبل وصولك فأنا في الخدمة.', 'Hi {name}, we are happy to host you at {place}. If you have any questions before you arrive, just ask.') },
+    { title: t('إتاحة تسجيل الوصول مبكرًا', 'Early check-in is OK'), text: t('بالتأكيد {الاسم}، يمكنك تسجيل الوصول في الوقت الذي حدّدته.', 'Sure {name}, you can check in at the time you mentioned.') },
+    { title: t('إتاحة تسجيل المغادرة في وقت متأخر', 'Late check-out is OK'), text: t('بالتأكيد {الاسم}، يمكنك تسجيل المغادرة في الوقت الذي حدّدته.', 'Sure {name}, you can check out at the time you mentioned.') },
+    { title: t('بعد الليلة الأولى', 'After the first night'), text: t('مرحبًا {الاسم}، أتمنى أن يكون الدخول قد تم بسهولة وأنكم مرتاحون في المكان. إذا احتجتم أي شيء أخبروني.', 'Hi {name}, I hope check-in went smoothly and you are settling in well. Let me know if you need anything.') },
+    { title: t('بعد المغادرة', 'After check-out'), text: t('مرحبًا {الاسم}، أتمنى أن تكون إقامتك قد نالت إعجابك. سيسعدني أن تضيف تقييمك لإقامتك في ديار.', 'Hi {name}, I hope you enjoyed your stay. I would appreciate it if you left a review on Diyar.') },
   ]
   : [
-    t('السلام عليكم، أود الاستفسار عن المكان.', 'Hello, I have a question about your place.'),
-    t('هل هذه التواريخ متاحة؟', 'Are these dates available?'),
-    t('شكرًا لك على الرد.', 'Thank you for your reply.'),
+    { title: t('استفسار عن المكان', 'Question about the place'), text: t('السلام عليكم {الاسم}، أود الاستفسار عن {المكان}.', 'Hello {name}, I have a question about {place}.') },
+    { title: t('التواريخ المتاحة', 'Available dates'), text: t('هل التواريخ التي اخترتها متاحة؟', 'Are the dates I picked available?') },
+    { title: t('موعد الوصول', 'Arrival time'), text: t('مرحبًا {الاسم}، سنصل بإذن الله في الموعد المحدد لتسجيل الوصول.', 'Hi {name}, we will arrive at the usual check-in time.') },
+    { title: t('شكر', 'Thank you'), text: t('شكرًا لك على الرد.', 'Thank you for your reply.') },
   ])
 
 /** A conversation stays archived until a newer message arrives in it. */
@@ -54,3 +64,38 @@ export function suggestReplies(message, { isHost, booking, t }) {
   if (out.length === 0) out.push(t('حسنًا، شكرًا لك.', 'Great, thank you.'))
   return [...new Set(out)].slice(0, 3)
 }
+
+const riyadhDay = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' })
+
+/** Where a stay is today: cancelled, current (guests in the place), upcoming or past. */
+export function stayPhase(b) {
+  if (!b) return null
+  if (b.status === 'Cancelled') return 'cancelled'
+  const today = riyadhDay(new Date())
+  if (b.checkIn <= today && b.checkOut > today) return 'current'
+  if (b.checkIn > today) return 'upcoming'
+  return 'past'
+}
+
+/** Short status shown above a conversation: "Checking in today", "Cancelled", or the dates. */
+export function stayLabel(b, t, date) {
+  if (!b) return null
+  const today = riyadhDay(new Date())
+  const range = `${date(b.checkIn, { day: 'numeric', month: 'short' })} – ${date(b.checkOut, { day: 'numeric', month: 'short' })}`
+  if (b.status === 'Cancelled') return `${t('ملغى', 'Cancelled')} • ${range}`
+  if (b.checkIn === today) return t('تسجيل الوصول اليوم', 'Checking in today')
+  if (b.checkOut === today) return t('المغادرة اليوم', 'Checking out today')
+  if (b.checkIn < today && b.checkOut > today) return t('مقيم حاليًا', 'Staying now')
+  return range
+}
+
+/** "Abdulrahman's group of 2" for hosts when several guests are coming; otherwise the person's name. */
+export function conversationTitle(user, booking, isHost, t, num) {
+  const first = user.fullName.split(' ')[0]
+  return isHost && booking?.guests > 1
+    ? t(`مجموعة ${first} وعدد ضيوفها ${num(booking.guests)}`, `${first}'s group of ${booking.guests}`)
+    : user.fullName
+}
+
+/** Puts text into the open conversation's message box (the booking panel's welcome card uses it). */
+export const composeInsert = (text) => window.dispatchEvent(new CustomEvent('compose-insert', { detail: text }))

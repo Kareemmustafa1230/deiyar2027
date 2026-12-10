@@ -26,8 +26,8 @@ public static class SupportEndpoints
         // ---------- Guests, hosts and providers ----------
         var me = app.MapGroup("/api/tickets").RequireAuthorization();
 
-        me.MapGet("/", async (ClaimsPrincipal p, AppDb db) =>
-            await db.Tickets.Where(t => t.UserId == p.UserId()).OrderByDescending(t => t.UpdatedAt).Select(t => new
+        me.MapGet("/", async (int? page, int? pageSize, HttpContext http, ClaimsPrincipal p, AppDb db) =>
+            await (await db.Tickets.Where(t => t.UserId == p.UserId()).OrderByDescending(t => t.UpdatedAt).Page(http, page, pageSize)).Select(t => new
             {
                 t.Id, t.Subject, t.Category, t.Priority, t.Status, t.CreatedAt, t.UpdatedAt, t.BookingId,
                 messages = t.Messages.Count(m => !m.IsInternal),

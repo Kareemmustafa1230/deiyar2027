@@ -1,7 +1,8 @@
 namespace MyProject.API.Data;
 
 // Stored as integers: only append new values.
-public enum TemplateTrigger { BookingConfirmed, DayBeforeCheckIn, CheckInDay, CheckOutDay, AfterCheckOut }
+/// <summary>When a quick reply is sent by itself. CheckInDay/CheckOutDay use OffsetDays and SendTime; Manual is never sent automatically.</summary>
+public enum TemplateTrigger { BookingConfirmed, DayBeforeCheckIn, CheckInDay, CheckOutDay, AfterCheckOut, Manual }
 
 /// <summary>One login-code send, kept for rate limiting (per phone and per IP).</summary>
 public class OtpSend
@@ -25,6 +26,20 @@ public class LoginEvent
 }
 
 /// <summary>A browser that agreed to receive push notifications.</summary>
+/// <summary>A phone running the Deiyar app, for Firebase push notifications. One row per FCM token.</summary>
+public class DeviceToken
+{
+    public int Id { get; set; }
+    public Guid UserId { get; set; }
+    public string Token { get; set; } = "";
+    /// <summary>ios / android</summary>
+    public string Platform { get; set; } = "";
+    /// <summary>guest / host: which app registered it.</summary>
+    public string App { get; set; } = "guest";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime LastSeenAt { get; set; } = DateTime.UtcNow;
+}
+
 public class PushSubscription
 {
     public int Id { get; set; }
@@ -32,16 +47,6 @@ public class PushSubscription
     public string Endpoint { get; set; } = "";
     public string P256dh { get; set; } = "";
     public string Auth { get; set; } = "";
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-}
-
-/// <summary>Someone the owner lets manage their listings (a co-host). They act on the owner's account, except payouts and team changes.</summary>
-public class HostTeamMember
-{
-    public Guid HostId { get; set; }
-    public User? Host { get; set; }
-    public Guid MemberId { get; set; }
-    public User? Member { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
@@ -86,14 +91,21 @@ public class MessageTemplate
 {
     public int Id { get; set; }
     public Guid HostId { get; set; }
-    /// <summary>Null: all of the host's listings.</summary>
+    /// <summary>Legacy single listing. Null: all of the host's listings.</summary>
     public Guid? PropertyId { get; set; }
+    /// <summary>Listings this reply is used for; empty means all of the host's listings.</summary>
+    public List<Guid> PropertyIds { get; set; } = [];
     public string Name { get; set; } = "";
-    public TemplateTrigger Trigger { get; set; }
-    /// <summary>Supports {guest} {property} {checkin} {checkout} {code} placeholders.</summary>
+    public TemplateTrigger Trigger { get; set; } = TemplateTrigger.Manual;
+    /// <summary>Days relative to check-in/check-out (negative = before) for CheckInDay/CheckOutDay.</summary>
+    public int OffsetDays { get; set; }
+    /// <summary>"HH:mm" Saudi time for CheckInDay/CheckOutDay; null = the listing's check-in/check-out time.</summary>
+    public string? SendTime { get; set; }
+    /// <summary>Text with {placeholders}; see TemplateText for the list.</summary>
     public string Body { get; set; } = "";
     public bool IsActive { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
 public class MessageTemplateSent

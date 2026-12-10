@@ -13,7 +13,7 @@ public static class ChatSafetyEndpoints
         var g = app.MapGroup("/api/admin/chat-safety").RequireAuthorization(pol => pol.RequireRole("Admin"));
 
         // Users with blocked contact-sharing attempts, most recent first.
-        g.MapGet("/", async (AppDb db) =>
+        g.MapGet("/", async (HttpContext http, int? page, int? pageSize, AppDb db) =>
         {
             var rows = await db.ChatViolations.Include(v => v.User).OrderByDescending(v => v.CreatedAt).Take(RecentViolations).ToListAsync();
             var now = DateTime.UtcNow;
@@ -30,7 +30,7 @@ public static class ChatSafetyEndpoints
                     lastAt = u.First().CreatedAt,
                     items = u.Take(8).Select(v => new { v.Id, v.Kind, v.Split, v.Action, v.Sample, v.Cleared, v.CreatedAt }),
                 };
-            });
+            }).PageList(http, page, pageSize);
         });
 
         // Gives the user a clean slate: chat is back on and earlier attempts stop counting.

@@ -1,15 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CalendarDays, CheckCheck, ChevronDown, Flame, KeyRound, MessageCircle, Phone, Search, ShieldAlert, SlidersHorizontal, X, XCircle } from 'lucide-react'
 import { Empty, Img, PageLoader, Stars } from '../../components/ui'
 import Select from '../../components/Select'
 import { CancelDialog, cancelledBy, errorText } from '../../components/kit'
-import { api } from '../../lib/api'
-import { useFetch, useToast } from '../../lib/store'
+import { api, qs } from '../../lib/api'
+import { useFetch, usePagedFetch, useToast } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
 
 const PAGE_SIZE = 20
-const ACTIVE_STATUSES = ['PendingPayment', 'Confirmed', 'CheckedIn']
 const STATUS = {
   Confirmed: ['مؤكد', 'Confirmed', 'bg-emerald-500 text-white', 'bg-emerald-50 text-emerald-700'],
   PendingPayment: ['جاري السداد', 'Awaiting payment', 'bg-slate-400 text-white', 'bg-slate-100 text-slate-700'],
@@ -36,12 +35,25 @@ function BookingDetails({ booking: b, onAction, onCancel }) {
   const { t, money, date, num, nightsText } = useLang()
   const toast = useToast()
   const [rate, setRate] = useState({ score: 5, comment: '' })
+  // The host's earlier rating of this guest: shown in the form and editable for a while after posting.
+  const [rated, setRated] = useState(null)
+  useEffect(() => {
+    if (!['Completed', 'CheckedIn'].includes(b.status)) return
+    api.get(`/api/host/bookings/${b.id}/guest-rating`).then((r) => { if (r) { setRated(r); setRate({ score: r.score, comment: r.comment || '' }) } }).catch(() => {})
+  }, [b.id, b.status])
   const key = statusKey(b)
+  // Handover and damage claims only make sense once the check-in date has arrived.
+  const [today] = useState(() => saudiDay(Date.now()))
+  const started = String(b.checkIn) <= today
   const paid = b.status === 'PendingPayment' ? 0 : b.total
   const net = b.subtotal - (b.hostCommission || 0)
   const reachable = ['Confirmed', 'CheckedIn'].includes(b.status)
   const saveRating = async () => {
-    try { await api.post(`/api/host/bookings/${b.id}/rate-guest`, rate); toast(t('تم حفظ التقييم', 'Rating saved')) } catch (e) { toast(errorText(e, t), 'error') }
+    try {
+      const r = await api.post(`/api/host/bookings/${b.id}/rate-guest`, rate)
+      toast(r?.updated ? t('تم تعديل التقييم', 'Rating updated') : t('تم حفظ التقييم', 'Rating saved'))
+      setRated((x) => x || { canEdit: true })
+    } catch (e) { toast(errorText(e, t), 'error') }
   }
   return (
     <div className="border-t border-black/5 p-4 md:p-6">
@@ -94,18 +106,29 @@ function BookingDetails({ booking: b, onAction, onCancel }) {
           {b.cancellationRuleApplied && <div className="text-ink/55">{b.cancellationRuleApplied}</div>}
         </div>
       )}
-      {b.status === 'Completed' && (
+      {['Completed', 'CheckedIn'].includes(b.status) && (
         <div className="mt-4 rounded-2xl border border-black/10 p-4">
-          <div className="mb-2 font-semibold">{t('قيّم الضيف', 'Rate the guest')}</div>
-          <Stars value={rate.score} onChange={(score) => setRate({ ...rate, score })} size="size-6" />
-          <input className="input mt-2" placeholder={t('تعليق (اختياري)', 'Comment (optional)')} aria-label={t('تعليق على الضيف', 'Comment about the guest')} value={rate.comment} onChange={(e) => setRate({ ...rate, comment: e.target.value })} />
-          <button type="button" className="btn-soft btn-sm mt-2" onClick={saveRating}>{t('احفظ التقييم', 'Save rating')}</button>
+          <div className="mb-2 font-semibold">{rated ? t('تقييمك للضيف', 'Your rating of the guest') : t('قيّم الضيف', 'Rate the guest')}</div>
+          {rated && !rated.canEdit ? (
+            <>
+              <Stars value={rate.score} size="size-6" />
+              {rate.comment && <p className="mt-2 text-sm text-ink/70">{rate.comment}</p>}
+              <p className="mt-2 text-xs text-ink/50">{t('انتهت مدة تعديل التقييم.', 'This rating can no longer be changed.')}</p>
+            </>
+          ) : (
+            <>
+              <Stars value={rate.score} onChange={(score) => setRate({ ...rate, score })} size="size-6" />
+              <input className="input mt-2" placeholder={t('تعليق (اختياري)', 'Comment (optional)')} aria-label={t('تعليق على الضيف', 'Comment about the guest')} value={rate.comment} onChange={(e) => setRate({ ...rate, comment: e.target.value })} />
+              <button type="button" className="btn-soft btn-sm mt-2" onClick={saveRating}>{rated ? t('حفظ التعديل', 'Save changes') : t('احفظ التقييم', 'Save rating')}</button>
+              {rated?.editableUntil && <span className="ms-2 text-xs text-ink/50">{t('يمكنك التعديل حتى', 'Editable until')} {date(rated.editableUntil, { day: 'numeric', month: 'long' })}</span>}
+            </>
+          )}
         </div>
       )}
       <div className="mt-4 flex flex-wrap gap-2">
-        {b.status === 'Confirmed' && <button type="button" className="btn-primary" onClick={() => onAction(b, 'checkin')}><KeyRound className="size-4" />{t('أكّد تسليم الوحدة', 'Confirm handover')}</button>}
+        {b.status === 'Confirmed' && started && <button type="button" className="btn-primary" onClick={() => onAction(b, 'checkin')}><KeyRound className="size-4" />{t('أكّد تسليم الوحدة', 'Confirm handover')}</button>}
         {b.status === 'CheckedIn' && <button type="button" className="btn-primary" onClick={() => onAction(b, 'complete')}><CheckCheck className="size-4" />{t('أنهِ الإقامة', 'Complete stay')}</button>}
-        {['CheckedIn', 'Completed', 'Confirmed'].includes(b.status) && <Link to={`/host/claims?booking=${b.id}`} className="btn-ghost"><ShieldAlert className="size-4" />{t('طلب تعويض عن أضرار', 'Claim for damage')}</Link>}
+        {(['CheckedIn', 'Completed'].includes(b.status) || (b.status === 'Confirmed' && started)) && <Link to={`/host/claims?booking=${b.id}`} className="btn-ghost"><ShieldAlert className="size-4" />{t('طلب تعويض عن أضرار', 'Claim for damage')}</Link>}
         <Link to={`/support?booking=${b.id}`} className="btn-ghost">{t('هل تحتاج إلى مساعدة؟', 'Get help')}</Link>
         {b.status === 'Confirmed' && <button type="button" className="btn-danger ms-auto" onClick={() => onCancel(b)}><XCircle className="size-4" />{t('إلغاء الحجز', 'Cancel booking')}</button>}
       </div>
@@ -181,41 +204,36 @@ const NO_FILTERS = { from: '', to: '', q: '', statuses: [], unit: '' }
 export function HostBookings() {
   const { t, date, num } = useLang()
   const toast = useToast()
-  const { data, loading, reload } = useFetch('/api/host/bookings')
   const units = useFetch('/api/host/properties')
+  const summary = useFetch('/api/host/bookings/summary')
   const [view, setView] = useState('latest')
   const [filters, setFilters] = useState(NO_FILTERS)
   const [openId, setOpenId] = useState(null)
   const [cancelling, setCancelling] = useState(null)
-  const [limit, setLimit] = useState(PAGE_SIZE)
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const [q, setQ] = useState('')
   const today = saudiDay(new Date())
 
-  const firstBookingOf = useMemo(() => {
-    const first = {}
-    for (const b of [...(data || [])].sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))) if (b.guest?.id && b.status !== 'Cancelled') first[b.guest.id] ??= b.id
-    return first
-  }, [data])
-  const isFirst = (b) => firstBookingOf[b.guest?.id] === b.id
-  const newGuests = (data || []).filter((b) => isFirst(b) && ACTIVE_STATUSES.includes(b.status) && b.checkIn >= today).length
+  // Typing in the search box waits a moment before asking the server.
+  useEffect(() => { const id = setTimeout(() => setQ(filters.q.trim()), 350); return () => clearTimeout(id) }, [filters.q])
 
-  const list = useMemo(() => {
-    const q = filters.q.trim().toLowerCase()
-    const matches = (data || []).filter((b) => (view === 'latest' || (ACTIVE_STATUSES.includes(b.status) && b.checkOut >= today))
-      && (!filters.unit || b.property.id === filters.unit) && (!filters.statuses.length || filters.statuses.includes(statusKey(b)))
-      && (!filters.from || b.checkOut >= filters.from) && (!filters.to || b.checkIn <= filters.to)
-      && (!q || b.guest?.fullName?.toLowerCase().includes(q) || b.code.toLowerCase().includes(q)))
-    return matches.sort((a, b) => (view === 'latest' ? String(b.createdAt).localeCompare(String(a.createdAt)) : a.checkIn.localeCompare(b.checkIn)))
-  }, [data, filters, today, view])
+  // Bookings come from the server one page at a time; filters and sorting run there too.
+  const pages = usePagedFetch(`/api/host/bookings${qs({ view, q, statuses: filters.statuses, from: filters.from, to: filters.to, propertyId: filters.unit })}`, PAGE_SIZE)
+  const reload = () => { pages.reload(); summary.reload() }
+
+  const list = pages.items
+  const isFirst = (b) => !!b.firstStay && b.status !== 'Cancelled'
+  const newGuests = summary.data?.newGuests || 0
+  const remaining = pages.remaining
 
   const groups = []
-  for (const b of list.slice(0, limit)) {
+  for (const b of list) {
     const day = view === 'latest' ? saudiDay(b.createdAt) : b.checkIn
     if (groups.at(-1)?.day !== day) groups.push({ day, items: [] })
     groups.at(-1).items.push(b)
   }
-  const changeFilters = (next) => { setFilters(next); setLimit(PAGE_SIZE) }
-  const changeView = (next) => { setView(next); setLimit(PAGE_SIZE); setOpenId(null) }
+  const changeFilters = (next) => setFilters(next)
+  const changeView = (next) => { setView(next); setOpenId(null) }
   const act = async (b, action) => {
     try {
       await api.post(`/api/host/bookings/${b.id}/${action}`)
@@ -243,7 +261,9 @@ export function HostBookings() {
             <Flame className="size-10 shrink-0 fill-coral/30 text-coral" />
           </div>
         )}
-        {loading && !data ? <PageLoader /> : list.length === 0 ? (
+        {pages.loading && list.length === 0 ? <PageLoader /> : pages.error && list.length === 0 ? (
+          <Empty icon="wifi-off" title={t('تعذر تحميل الحجوزات', 'Could not load bookings')} text={<button type="button" className="font-semibold text-brand-700" onClick={pages.reload}>{t('أعد المحاولة', 'Try again')}</button>} />
+        ) : list.length === 0 ? (
           <Empty icon="calendar-x" title={t('لا توجد حجوزات هنا', 'No bookings here')} text={activeFilters ? t('جرّب تغيير الفلاتر', 'Try changing the filters') : t('ستظهر الحجوزات هنا فور وصولها', 'New bookings show up here')} />
         ) : (
           <div className="space-y-5">
@@ -253,7 +273,8 @@ export function HostBookings() {
                 {group.items.map((b) => <BookingRow key={b.id} booking={b} first={isFirst(b)} open={openId === b.id} onToggle={() => setOpenId(openId === b.id ? null : b.id)} onAction={act} onCancel={setCancelling} />)}
               </section>
             ))}
-            {list.length > limit && <button type="button" onClick={() => setLimit(limit + PAGE_SIZE)} className="mx-auto flex items-center gap-2 rounded-xl bg-white px-6 py-3 font-semibold shadow-sm hover:shadow-md"><CalendarDays className="size-4" />{t(`عرض المزيد (${num(list.length - limit)})`, `Show more (${list.length - limit})`)}</button>}
+            {remaining > 0 && <button type="button" disabled={pages.loading} onClick={pages.more} className="mx-auto flex items-center gap-2 rounded-xl bg-white px-6 py-3 font-semibold shadow-sm hover:shadow-md disabled:opacity-60"><CalendarDays className="size-4" />{pages.loading ? t('جارٍ التحميل…', 'Loading…') : t(`عرض المزيد (${num(remaining)})`, `Show more (${remaining})`)}</button>}
+            {pages.error && list.length > 0 && <p className="text-center text-sm text-coral">{t('تعذر تحميل المزيد، ', 'Could not load more, ')}<button type="button" className="font-semibold underline" onClick={pages.more}>{t('أعد المحاولة', 'try again')}</button></p>}
           </div>
         )}
       </div>

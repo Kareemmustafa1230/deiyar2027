@@ -167,6 +167,7 @@ export default function Home() {
               <Link to={`/search?cityId=${c.id}`} className="group relative block h-full overflow-hidden rounded-3xl">
                 <Img src={c.imageUrl} className="absolute inset-0 h-full w-full transition duration-700 group-hover:scale-110" />
                 <div className="absolute inset-0 bg-gradient-to-t from-ink/75 to-transparent" />
+                {c.imageCredit && <span className="absolute end-3 top-3 max-w-[85%] truncate rounded-full bg-black/35 px-2 py-0.5 text-[10px] text-white/85 backdrop-blur-sm" dir="ltr">📷 {c.imageCredit}</span>}
                 <div className="absolute bottom-4 start-4 text-white">
                   <div className={`font-bold ${i === 0 ? 'text-3xl' : 'text-xl'}`}>{n(c)}</div>
                   <div className="text-sm text-white/75">{t(`${num(c.count)} مكان`, `${num(c.count)} stays`)}</div>

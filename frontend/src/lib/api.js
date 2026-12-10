@@ -21,7 +21,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(method, path, body) {
+async function request(method, path, body, withTotal = false) {
   const headers = {}
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
@@ -35,11 +35,13 @@ async function request(method, path, body) {
   const text = await res.text()
   const data = text ? JSON.parse(text) : null
   if (!res.ok) throw new ApiError(res.status, data)
-  return data
+  return withTotal ? { items: data || [], total: Number(res.headers.get('X-Total-Count') ?? data?.length ?? 0) } : data
 }
 
 export const api = {
   get: (p) => request('GET', p),
+  /** One page of a paged list endpoint: { items, total } (total comes from the X-Total-Count header). */
+  page: (p) => request('GET', p, undefined, true),
   post: (p, b) => request('POST', p, b ?? {}),
   put: (p, b) => request('PUT', p, b),
   del: (p) => request('DELETE', p),

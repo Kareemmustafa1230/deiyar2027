@@ -164,6 +164,9 @@ namespace MyProject.API.Data.Migrations
                     b.Property<int>("PaymentMethod")
                         .HasColumnType("integer");
 
+                    b.Property<Guid?>("PayoutTransferId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("PropertyId")
                         .HasColumnType("uuid");
 
@@ -191,6 +194,8 @@ namespace MyProject.API.Data.Migrations
                         .IsUnique();
 
                     b.HasIndex("GuestId");
+
+                    b.HasIndex("PayoutTransferId");
 
                     b.HasIndex("PropertyId", "CheckIn", "CheckOut");
 
@@ -243,9 +248,15 @@ namespace MyProject.API.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("DeadlineHour")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<bool>("GuestCanCancel")
+                        .HasColumnType("boolean");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
@@ -261,8 +272,14 @@ namespace MyProject.API.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int>("Recommendation")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("RefundServiceFee")
                         .HasColumnType("boolean");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 
@@ -351,6 +368,12 @@ namespace MyProject.API.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("ImageCredit")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ImageCreditUrl")
+                        .HasColumnType("text");
+
                     b.Property<string>("ImageUrl")
                         .HasColumnType("text");
 
@@ -423,6 +446,47 @@ namespace MyProject.API.Data.Migrations
                     b.HasIndex("ClaimId");
 
                     b.ToTable("ClaimItems");
+                });
+
+            modelBuilder.Entity("MyProject.API.Data.ClaimMessage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ClaimId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.PrimitiveCollection<List<Guid>>("FileIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
+
+                    b.Property<bool>("RequestsInfo")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("SenderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SenderRole")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SenderId");
+
+                    b.HasIndex("ClaimId", "CreatedAt");
+
+                    b.ToTable("ClaimMessages");
                 });
 
             modelBuilder.Entity("MyProject.API.Data.CompensationClaim", b =>
@@ -525,6 +589,22 @@ namespace MyProject.API.Data.Migrations
                     b.ToTable("ContentPages");
                 });
 
+            modelBuilder.Entity("MyProject.API.Data.ConversationArchive", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OtherUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId", "OtherUserId");
+
+                    b.ToTable("ConversationArchives");
+                });
+
             modelBuilder.Entity("MyProject.API.Data.Coupon", b =>
                 {
                     b.Property<int>("Id")
@@ -621,6 +701,46 @@ namespace MyProject.API.Data.Migrations
                     b.HasIndex("CouponId", "UserId");
 
                     b.ToTable("CouponRedemptions");
+                });
+
+            modelBuilder.Entity("MyProject.API.Data.DeviceToken", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("App")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("LastSeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Token")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Token")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("DeviceTokens");
                 });
 
             modelBuilder.Entity("MyProject.API.Data.District", b =>
@@ -774,6 +894,9 @@ namespace MyProject.API.Data.Migrations
                     b.Property<int>("Score")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BookingId")
@@ -784,24 +907,6 @@ namespace MyProject.API.Data.Migrations
                     b.HasIndex("HostId");
 
                     b.ToTable("GuestRatings");
-                });
-
-            modelBuilder.Entity("MyProject.API.Data.HostTeamMember", b =>
-                {
-                    b.Property<Guid>("HostId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("MemberId")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("HostId", "MemberId");
-
-                    b.HasIndex("MemberId");
-
-                    b.ToTable("HostTeam");
                 });
 
             modelBuilder.Entity("MyProject.API.Data.IdentityVerification", b =>
@@ -1061,11 +1166,24 @@ namespace MyProject.API.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int>("OffsetDays")
+                        .HasColumnType("integer");
+
                     b.Property<Guid?>("PropertyId")
                         .HasColumnType("uuid");
 
+                    b.PrimitiveCollection<List<Guid>>("PropertyIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
+
+                    b.Property<string>("SendTime")
+                        .HasColumnType("text");
+
                     b.Property<int>("Trigger")
                         .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
 
@@ -1109,6 +1227,9 @@ namespace MyProject.API.Data.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<string>("Link")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Subject")
                         .HasColumnType("text");
 
                     b.Property<string>("Title")
@@ -1301,7 +1422,28 @@ namespace MyProject.API.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AccessBuildingPhoto")
+                        .HasColumnType("text");
+
                     b.Property<string>("AccessCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccessDoorPhoto")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccessEntrancePhoto")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("AccessFloor")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("AccessHasInnerDoor")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("AccessInnerDoorPhoto")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccessUnitNumber")
                         .HasColumnType("text");
 
                     b.Property<string>("Address")
@@ -1330,8 +1472,14 @@ namespace MyProject.API.Data.Migrations
                     b.Property<int>("Capacity")
                         .HasColumnType("integer");
 
+                    b.Property<string>("CheckInMethod")
+                        .HasColumnType("text");
+
                     b.Property<string>("CheckInTime")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("CheckOutGuide")
                         .HasColumnType("text");
 
                     b.Property<string>("CheckOutTime")
@@ -1368,6 +1516,9 @@ namespace MyProject.API.Data.Migrations
                         .HasColumnType("integer");
 
                     b.Property<bool>("FreeCancellation")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("HiddenByHost")
                         .HasColumnType("boolean");
 
                     b.Property<Guid>("HostId")
@@ -1587,6 +1738,9 @@ namespace MyProject.API.Data.Migrations
                     b.Property<Guid>("PropertyId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Room")
+                        .HasColumnType("text");
+
                     b.Property<string>("Url")
                         .IsRequired()
                         .HasColumnType("text");
@@ -1792,6 +1946,9 @@ namespace MyProject.API.Data.Migrations
 
                     b.Property<Guid>("PropertyId")
                         .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
 
@@ -2154,6 +2311,15 @@ namespace MyProject.API.Data.Migrations
                     b.Property<DateTime?>("PaidAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("PayoutAccountName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("PayoutBankName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("PayoutIban")
+                        .HasColumnType("text");
+
                     b.Property<Guid?>("ProofFileId")
                         .HasColumnType("uuid");
 
@@ -2198,6 +2364,9 @@ namespace MyProject.API.Data.Migrations
                     b.Property<string>("Address")
                         .HasColumnType("text");
 
+                    b.Property<string>("AppleId")
+                        .HasColumnType("text");
+
                     b.Property<string>("AvatarUrl")
                         .HasColumnType("text");
 
@@ -2232,6 +2401,9 @@ namespace MyProject.API.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("GoogleId")
+                        .HasColumnType("text");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -2241,8 +2413,17 @@ namespace MyProject.API.Data.Migrations
                     b.Property<string>("PayoutBankName")
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("PayoutBankUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("PayoutIban")
                         .HasColumnType("text");
+
+                    b.Property<int>("PayoutSchedule")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("PayoutThreshold")
+                        .HasColumnType("numeric");
 
                     b.Property<string>("Phone")
                         .IsRequired()
@@ -2270,6 +2451,12 @@ namespace MyProject.API.Data.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AppleId")
+                        .IsUnique();
+
+                    b.HasIndex("GoogleId")
+                        .IsUnique();
 
                     b.HasIndex("Phone")
                         .IsUnique();
@@ -2362,6 +2549,17 @@ namespace MyProject.API.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("MyProject.API.Data.ClaimMessage", b =>
+                {
+                    b.HasOne("MyProject.API.Data.User", "Sender")
+                        .WithMany()
+                        .HasForeignKey("SenderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Sender");
+                });
+
             modelBuilder.Entity("MyProject.API.Data.CompensationClaim", b =>
                 {
                     b.HasOne("MyProject.API.Data.Booking", "Booking")
@@ -2435,25 +2633,6 @@ namespace MyProject.API.Data.Migrations
                     b.Navigation("Guest");
 
                     b.Navigation("Host");
-                });
-
-            modelBuilder.Entity("MyProject.API.Data.HostTeamMember", b =>
-                {
-                    b.HasOne("MyProject.API.Data.User", "Host")
-                        .WithMany()
-                        .HasForeignKey("HostId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("MyProject.API.Data.User", "Member")
-                        .WithMany()
-                        .HasForeignKey("MemberId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Host");
-
-                    b.Navigation("Member");
                 });
 
             modelBuilder.Entity("MyProject.API.Data.IdentityVerification", b =>

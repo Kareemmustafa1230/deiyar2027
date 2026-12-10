@@ -5,6 +5,7 @@ namespace MyProject.API.Data;
 public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
 {
     public DbSet<User> Users => Set<User>();
+    public DbSet<DeviceToken> DeviceTokens => Set<DeviceToken>();
     public DbSet<OtpCode> OtpCodes => Set<OtpCode>();
     public DbSet<City> Cities => Set<City>();
     public DbSet<District> Districts => Set<District>();
@@ -33,6 +34,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<CompensationClaim> Claims => Set<CompensationClaim>();
     public DbSet<ClaimItem> ClaimItems => Set<ClaimItem>();
     public DbSet<ClaimEvidence> ClaimEvidence => Set<ClaimEvidence>();
+    public DbSet<ClaimMessage> ClaimMessages => Set<ClaimMessage>();
     public DbSet<LedgerEntry> Ledger => Set<LedgerEntry>();
     public DbSet<Transfer> Transfers => Set<Transfer>();
     public DbSet<GuestRating> GuestRatings => Set<GuestRating>();
@@ -47,12 +49,12 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<OtpSend> OtpSends => Set<OtpSend>();
     public DbSet<LoginEvent> LoginEvents => Set<LoginEvent>();
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
-    public DbSet<HostTeamMember> HostTeam => Set<HostTeamMember>();
     public DbSet<CalendarFeed> CalendarFeeds => Set<CalendarFeed>();
     public DbSet<ExternalBlock> ExternalBlocks => Set<ExternalBlock>();
     public DbSet<SavedSearch> SavedSearches => Set<SavedSearch>();
     public DbSet<MessageTemplate> MessageTemplates => Set<MessageTemplate>();
     public DbSet<MessageTemplateSent> MessageTemplatesSent => Set<MessageTemplateSent>();
+    public DbSet<ConversationArchive> ConversationArchives => Set<ConversationArchive>();
     public DbSet<SearchLog> SearchLogs => Set<SearchLog>();
     public DbSet<ContentPage> ContentPages => Set<ContentPage>();
     public DbSet<FaqItem> Faq => Set<FaqItem>();
@@ -62,6 +64,9 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.HasPostgresExtension("postgis");
 
         b.Entity<User>().HasIndex(u => u.Phone).IsUnique();
+        b.Entity<User>().HasIndex(u => u.GoogleId).IsUnique();
+        b.Entity<User>().HasIndex(u => u.AppleId).IsUnique();
+        b.Entity<DeviceToken>(e => { e.HasIndex(d => d.Token).IsUnique(); e.HasIndex(d => d.UserId); e.Property(d => d.Token).HasMaxLength(512); });
         b.Entity<Property>(e =>
         {
             e.HasIndex(p => p.Code).IsUnique();
@@ -121,6 +126,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<PropertyDiscountRule>(e => { e.HasIndex(x => x.PropertyId); e.HasOne<Property>().WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade); });
         b.Entity<PropertyWeekdayPrice>(e => { e.HasKey(x => new { x.PropertyId, x.Weekday }); e.HasOne<Property>().WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade); });
         b.Entity<ChatViolation>().HasIndex(v => new { v.UserId, v.CreatedAt });
+        b.Entity<Booking>().HasIndex(x => x.PayoutTransferId);
         b.Entity<Coupon>().HasIndex(x => x.Code).IsUnique();
         b.Entity<CouponRedemption>(e => { e.HasIndex(x => x.BookingId).IsUnique(); e.HasIndex(x => new { x.CouponId, x.UserId }); });
         b.Entity<LedgerEntry>(e =>
@@ -130,21 +136,17 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         });
         b.Entity<Transfer>().HasIndex(x => x.IdempotencyKey).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
         b.Entity<Payment>(e => { e.HasIndex(x => x.BookingId); e.HasIndex(x => new { x.Provider, x.ProviderReference }); e.HasIndex(x => new { x.Status, x.ExpiresAt }); e.HasOne(x => x.Booking).WithMany().HasForeignKey(x => x.BookingId).OnDelete(DeleteBehavior.Restrict); });
+        b.Entity<ClaimMessage>(e => { e.HasIndex(x => new { x.ClaimId, x.CreatedAt }); e.HasOne(x => x.Sender).WithMany().HasForeignKey(x => x.SenderId).OnDelete(DeleteBehavior.Restrict); });
         b.Entity<OtpSend>().HasIndex(x => new { x.Phone, x.At });
         b.Entity<OtpSend>().HasIndex(x => new { x.Ip, x.At });
         b.Entity<LoginEvent>(e => { e.HasIndex(x => x.DeviceId); e.HasIndex(x => x.Ip); e.HasIndex(x => new { x.UserId, x.At }); });
         b.Entity<PushSubscription>(e => { e.HasIndex(x => x.Endpoint).IsUnique(); e.HasIndex(x => x.UserId); });
-        b.Entity<HostTeamMember>(e =>
-        {
-            e.HasKey(x => new { x.HostId, x.MemberId });
-            e.HasOne(x => x.Host).WithMany().HasForeignKey(x => x.HostId).OnDelete(DeleteBehavior.Cascade);
-            e.HasOne(x => x.Member).WithMany().HasForeignKey(x => x.MemberId).OnDelete(DeleteBehavior.Cascade);
-        });
         b.Entity<CalendarFeed>().HasOne<Property>().WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<ExternalBlock>(e => { e.HasIndex(x => new { x.PropertyId, x.From, x.To }); e.HasOne<CalendarFeed>().WithMany().HasForeignKey(x => x.FeedId).OnDelete(DeleteBehavior.Cascade); });
         b.Entity<SavedSearch>().HasIndex(x => x.UserId);
         b.Entity<MessageTemplate>().HasIndex(x => x.HostId);
         b.Entity<MessageTemplateSent>().HasKey(x => new { x.TemplateId, x.BookingId });
+        b.Entity<ConversationArchive>().HasKey(x => new { x.UserId, x.OtherUserId });
         b.Entity<SearchLog>().HasIndex(x => x.At);
         b.Entity<ContentPage>().HasKey(x => x.Key);
         b.Entity<User>().HasIndex(u => u.ReferralCode).IsUnique().HasFilter("\"ReferralCode\" IS NOT NULL");

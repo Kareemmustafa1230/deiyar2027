@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { MapContainer, Marker, Popup, TileLayer, useMap, useMapEvents, Circle } from 'react-leaflet'
+import { MapContainer, Marker, Popup, useMap, useMapEvents, Circle } from 'react-leaflet'
 import L from 'leaflet'
+import BaseTiles from './BaseTiles'
 import { Img, RatingPill } from './ui'
 import { useLang } from '../lib/i18n'
 
-const tiles = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 const HOUSE_ICON = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
 
 /** A map pin with a house icon and an optional label. */
@@ -87,7 +87,7 @@ export default function MapView({ items, active, onBounds, className = '' }) {
   const points = useMemo(() => items.map((p) => [p.lat, p.lng]), [items])
   return (
     <MapContainer center={[24.7, 46.7]} zoom={6} scrollWheelZoom className={`h-full w-full ${className}`} zoomControl={false}>
-      <TileLayer url={tiles} attribution="&copy; OpenStreetMap contributors" />
+      <BaseTiles />
       <Fit points={points} />
       {onBounds && <BoundsWatcher onBounds={onBounds} />}
       <ClusteredMarkers items={items} active={active} renderItem={(p) => (
@@ -119,7 +119,7 @@ export default function MapView({ items, active, onBounds, className = '' }) {
 export function PlaceMap({ lat, lng, exact, className = '' }) {
   return (
     <MapContainer center={[lat, lng]} zoom={exact ? 15 : 13} scrollWheelZoom={false} className={className}>
-      <TileLayer url={tiles} attribution="&copy; OpenStreetMap contributors" />
+      <BaseTiles />
       {exact ? (
         <Marker position={[lat, lng]} icon={housePin('', 'active')} />
       ) : (
@@ -144,7 +144,7 @@ function Recenter({ value }) {
 export function PickMap({ value, onChange, className = '' }) {
   return (
     <MapContainer center={value?.lat ? [value.lat, value.lng] : [24.7, 46.7]} zoom={value?.lat ? 13 : 5} className={className}>
-      <TileLayer url={tiles} attribution="&copy; OpenStreetMap contributors" />
+      <BaseTiles />
       <Clicker onChange={onChange} />
       <Recenter value={value} />
       {value?.lat && <Marker position={[value.lat, value.lng]} icon={L.divIcon({ html: '<div class="price-pin active">📍</div>', className: '', iconSize: [0, 0] })} />}

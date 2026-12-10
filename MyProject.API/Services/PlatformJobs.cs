@@ -45,28 +45,6 @@ public class StaffPermissionMiddleware(RequestDelegate next)
     }
 }
 
-/// <summary>Co-hosts act as the owner but cannot change the owner's profile, team, identity or payout details.</summary>
-public class TeamGuardMiddleware(RequestDelegate next)
-{
-    static readonly string[] OwnerOnly = ["/api/me/team", "/api/host/team", "/api/verification", "/api/me/become-host"];
-
-    public async Task Invoke(HttpContext ctx)
-    {
-        if (ctx.User.FindFirst("actor") != null && !HttpMethods.IsGet(ctx.Request.Method))
-        {
-            var path = ctx.Request.Path.Value ?? "";
-            if ((path.Equals("/api/me", StringComparison.OrdinalIgnoreCase) || path.Equals("/api/me/", StringComparison.OrdinalIgnoreCase))
-                || OwnerOnly.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase)) || path.Contains("payout", StringComparison.OrdinalIgnoreCase))
-            {
-                ctx.Response.StatusCode = 403;
-                await ctx.Response.WriteAsJsonAsync(new { error = "owner_only" });
-                return;
-            }
-        }
-        await next(ctx);
-    }
-}
-
 public static class Saudi
 {
     public static DateTime Now => DateTime.UtcNow.AddHours(3);
@@ -230,7 +208,7 @@ public class PlatformJobs(IServiceScopeFactory scopes, ILogger<PlatformJobs> log
             foreach (var job in new Func<IServiceProvider, Task>[] { CompleteStays, SendTemplates, AutoCleaning, SavedSearchAlerts, SyncCalendars, LicenseReminders })
             {
                 try { using var scope = scopes.CreateScope(); await job(scope.ServiceProvider); }
-                catch (Exception e) when (e is not OperationCanceledException) { log.LogError(e, "Platform job {Job} failed", job.Method.Name); }
+                catch (Exception e) when (!stoppingToken.IsCancellationRequested) { log.LogError(e, "Platform job {Job} failed", job.Method.Name); }
             }
         } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
@@ -261,29 +239,32 @@ public class PlatformJobs(IServiceScopeFactory scopes, ILogger<PlatformJobs> log
         var today = Saudi.Today;
         var hostIds = templates.Select(t => t.HostId).Distinct().ToList();
         var recent = DateTime.UtcNow.AddDays(-1);
-        var bookings = await db.Bookings.Include(b => b.Property).Include(b => b.Guest)
+        var bookings = await db.Bookings.Include(b => b.Property).ThenInclude(p => p!.City).Include(b => b.Property).ThenInclude(p => p!.District).Include(b => b.Guest)
             .Where(b => hostIds.Contains(b.Property!.HostId) && b.Status != BookingStatus.Cancelled && b.Status != BookingStatus.PendingPayment
                 && ((b.CheckOut >= today.AddDays(-2) && b.CheckIn <= today.AddDays(2)) || b.ConfirmedAt > recent))
             .ToListAsync();
         var sent = (await db.MessageTemplatesSent.Where(s => bookings.Select(b => b.Id).Contains(s.BookingId)).ToListAsync()).Select(s => (s.TemplateId, s.BookingId)).ToHashSet();
         var hub = sp.GetRequiredService<Microsoft.AspNetCore.SignalR.IHubContext<Hubs.NotificationHub>>();
         foreach (var b in bookings)
-            foreach (var t in templates.Where(t => t.HostId == b.Property!.HostId && (t.PropertyId == null || t.PropertyId == b.PropertyId)))
+            foreach (var t in templates.Where(t => t.HostId == b.Property!.HostId && t.Trigger != TemplateTrigger.Manual
+                && (t.PropertyIds.Count > 0 ? t.PropertyIds.Contains(b.PropertyId) : t.PropertyId == null || t.PropertyId == b.PropertyId)))
             {
                 if (sent.Contains((t.Id, b.Id))) continue;
-                var due = t.Trigger switch
+                var now = DateTime.UtcNow;
+                DateTime? at = t.Trigger switch
                 {
-                    TemplateTrigger.BookingConfirmed => b.ConfirmedAt > recent,
-                    TemplateTrigger.DayBeforeCheckIn => today >= b.CheckIn.AddDays(-1) && today < b.CheckOut,
-                    TemplateTrigger.CheckInDay => today >= b.CheckIn && today < b.CheckOut,
-                    TemplateTrigger.CheckOutDay => today >= b.CheckOut && today <= b.CheckOut.AddDays(1),
-                    TemplateTrigger.AfterCheckOut => b.Status == BookingStatus.Completed && today <= b.CheckOut.AddDays(2),
-                    _ => false,
+                    TemplateTrigger.BookingConfirmed => b.ConfirmedAt > recent ? b.ConfirmedAt!.Value.AddMinutes(5) : null,
+                    TemplateTrigger.DayBeforeCheckIn => CancellationService.LocalToUtc(b.CheckIn.AddDays(-1), "10:00"),
+                    TemplateTrigger.CheckInDay => CancellationService.LocalToUtc(b.CheckIn.AddDays(t.OffsetDays), t.SendTime ?? b.Property!.CheckInTime),
+                    TemplateTrigger.CheckOutDay => CancellationService.LocalToUtc(b.CheckOut.AddDays(t.OffsetDays), t.SendTime ?? b.Property!.CheckOutTime),
+                    TemplateTrigger.AfterCheckOut => b.Status == BookingStatus.Completed ? CancellationService.LocalToUtc(b.CheckOut, b.Property!.CheckOutTime) : null,
+                    _ => null,
                 };
-                // Moments already in the past when the booking was made are skipped instead of sent late.
-                if (!due || (t.Trigger == TemplateTrigger.DayBeforeCheckIn && b.CreatedAt > CancellationService.LocalToUtc(b.CheckIn, b.Property!.CheckInTime))) continue;
-                var body = t.Body.Replace("{guest}", b.Guest?.FullName ?? "").Replace("{property}", b.Property!.Title)
-                    .Replace("{checkin}", $"{b.CheckIn:yyyy-MM-dd} {b.Property.CheckInTime}").Replace("{checkout}", $"{b.CheckOut:yyyy-MM-dd} {b.Property.CheckOutTime}").Replace("{code}", b.Code);
+                // Due within the last day only, and never for a moment that had already passed when the guest booked.
+                if (at is not { } due || due > now || due < now.AddDays(-1) || (t.Trigger != TemplateTrigger.BookingConfirmed && b.CreatedAt > due)) continue;
+                var (body, missing) = TemplateText.Render(t.Body, b, b.Property, b.Guest, await db.Users.FindAsync(b.Property!.HostId));
+                // A reply that needs details the host never filled in (Wi-Fi, door code…) is held back rather than sent with blanks.
+                if (missing.Count > 0) continue;
                 var m = new Message { SenderId = b.Property.HostId, ReceiverId = b.GuestId, PropertyId = b.PropertyId, Body = body };
                 db.Messages.Add(m);
                 db.MessageTemplatesSent.Add(new MessageTemplateSent { TemplateId = t.Id, BookingId = b.Id });
@@ -354,5 +335,77 @@ public class PlatformJobs(IServiceScopeFactory scopes, ILogger<PlatformJobs> log
         var notify = sp.GetRequiredService<Notifier>();
         foreach (var p in await db.Properties.Where(p => p.TourismLicenseExpiry != null && (p.TourismLicenseExpiry == soon || p.TourismLicenseExpiry == Saudi.Today)).ToListAsync())
             await notify.Send(p.HostId, "ترخيص السياحة", $"ترخيص وزارة السياحة لـ {p.Title} ينتهي في {p.TourismLicenseExpiry:yyyy-MM-dd}. جدّده لتبقى الوحدة منشورة.", "listing", $"/host/properties/{p.Id}");
+    }
+}
+
+/// <summary>Quick-reply placeholders: {key} in the stored text, filled from the booking, listing, guest and host.</summary>
+public static class TemplateText
+{
+    static readonly System.Globalization.CultureInfo Ar = new("ar-AE");
+    /// <summary>Placeholders that depend on details the host fills in per listing.</summary>
+    public static readonly string[] ListingDetails = ["wifi_name", "wifi_password", "door_code", "arrival_guide"];
+
+    public static readonly (string Name, string Body)[] Defaults =
+    [
+        ("تأكيد الحجز", "مرحبًا {guest_first}، شكرًا لك على حجز {property}. سأرسل إليك تفاصيل تسجيل الوصول قبل وصولك، ولا تتردد في التواصل معي إذا كان لديك أي سؤال."),
+        ("قبل تسجيل الوصول", "مرحبًا {guest_first}، اقترب موعد إقامتك. يمكنك تسجيل الوصول بعد الساعة {checkin_time} يوم {checkin_date}. العنوان: {address}. إذا كان لديك أي سؤال فأنا في الخدمة."),
+        ("الواي فاي", "تفاصيل شبكة الواي فاي: الاسم: {wifi_name} — كلمة المرور: {wifi_password}. إذا واجهت مشكلة في الاتصال فأخبرني."),
+        ("إتاحة تسجيل الوصول مبكرًا", "بالتأكيد {guest_first}، يمكنك تسجيل الوصول في الوقت الذي حدّدته."),
+        ("إتاحة تسجيل المغادرة في وقت متأخر", "بالتأكيد {guest_first}، يمكنك تسجيل المغادرة في الوقت الذي حدّدته."),
+        ("بعد الليلة الأولى", "مرحبًا {guest_first}، أتمنى أن يكون الدخول قد تم بسهولة وأنكم مرتاحون في المكان. إذا احتجتم أي شيء فلا تترددوا في التواصل معي."),
+        ("قبل تسجيل المغادرة", "مرحبًا {guest_first}، أتمنى أنك استمتعت بإقامتك. موعد تسجيل المغادرة الساعة {checkout_time} يوم {checkout_date}. أخبرني إذا احتجت أي شيء قبل المغادرة."),
+        ("بعد المغادرة", "مرحبًا {guest_first}، أتمنى أن تكون إقامتك قد نالت إعجابك. سيسعدني أن تضيف تقييمك لإقامتك في ديار، فهذا يساعد الضيوف الآخرين."),
+    ];
+
+    public static List<string> MissingFor(Property p) => ListingDetails.Where(k => string.IsNullOrWhiteSpace(Value(k, null, p, null, null))).ToList();
+
+    static string? Value(string key, Booking? b, Property? p, User? guest, User? host)
+    {
+        string First(string? n) => (n ?? "").Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        string Last(string? n) { var parts = (n ?? "").Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries); return parts.Length > 1 ? string.Join(' ', parts[1..]) : ""; }
+        string Day(DateOnly d) => d.ToString("dddd d MMMM", Ar);
+        return key switch
+        {
+            "guest_first" or "guest" or "الاسم" => First(guest?.FullName),
+            "guest_last" => Last(guest?.FullName),
+            "checkin_date" => b == null ? null : Day(b.CheckIn),
+            "checkout_date" => b == null ? null : Day(b.CheckOut),
+            "checkin" => b == null ? null : $"{Day(b.CheckIn)} {p?.CheckInTime}",
+            "checkout" => b == null ? null : $"{Day(b.CheckOut)} {p?.CheckOutTime}",
+            "checkin_time" => p?.CheckInTime,
+            "checkout_time" => p?.CheckOutTime,
+            "nights" => b == null ? null : (b.CheckOut.DayNumber - b.CheckIn.DayNumber).ToString(),
+            "guests" => b?.Guests.ToString(),
+            "code" => b?.Code,
+            "nightly_price" => b == null ? null : $"{b.NightPrice:0.##} ر.س",
+            "total" => b == null ? null : $"{b.Total:0.##} ر.س",
+            "door_code" => p?.AccessCode,
+            "property" or "المكان" => p?.Title,
+            "city" => p?.City?.NameAr,
+            "district" => p?.District?.NameAr,
+            "address" => p?.Address,
+            "wifi_name" => p?.WifiName,
+            "wifi_password" => p?.WifiPassword,
+            "arrival_guide" => p?.ArrivalGuide,
+            "bedrooms" => p?.Rooms.ToString(),
+            "beds" => p == null ? null : (p.SingleBeds + p.DoubleBeds).ToString(),
+            "bathrooms" => p?.Bathrooms.ToString(),
+            "host_first" => First(host?.FullName),
+            "host_last" => Last(host?.FullName),
+            _ => null,
+        };
+    }
+
+    /// <summary>Returns the filled text and the placeholders that had no value (left as-is in the text).</summary>
+    public static (string Text, List<string> Missing) Render(string body, Booking? b, Property? p, User? guest, User? host)
+    {
+        var missing = new List<string>();
+        var text = System.Text.RegularExpressions.Regex.Replace(body, @"\{([\p{L}_]+)\}", m =>
+        {
+            var v = Value(m.Groups[1].Value, b, p, guest, host);
+            if (string.IsNullOrWhiteSpace(v)) { missing.Add(m.Groups[1].Value); return m.Value; }
+            return v;
+        });
+        return (text, missing.Distinct().ToList());
     }
 }

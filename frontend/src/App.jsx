@@ -9,7 +9,7 @@ import Search from './pages/Search'
 import Property from './pages/Property'
 import Checkout from './pages/Checkout'
 import HostLanding from './pages/HostLanding'
-import { Bookings, Favorites, Notifications, Profile, StaticPage, Support } from './pages/Account'
+import { Bookings, Favorites, Profile, StaticPage, Support } from './pages/Account'
 import { HostHome, HostProperties } from './pages/host/HostPages'
 import { HostBookings } from './pages/host/HostBookings'
 import PropertyWizard from './pages/host/PropertyWizard'
@@ -28,14 +28,16 @@ import { AdminAudit, AdminReviews } from './pages/admin/AdminModeration'
 import { AdminTickets } from './pages/admin/AdminSupport'
 import { AdminUsers, AdminVerifications } from './pages/admin/AdminAccounts'
 import { AdminProperties } from './pages/admin/AdminListings'
-import { Claims, Verification } from './pages/UserCenter'
+import { Verification } from './pages/UserCenter'
+import { Claims } from './pages/Claims'
 import { Messages } from './pages/Messages'
 import ContactHost from './pages/ContactHost'
 import PaymentResult, { PaymentDemo } from './pages/PaymentResult'
 import { AdminPayments } from './pages/admin/AdminPayments'
 import { useAuth } from './lib/store'
 import { InvoicePage } from './pages/Growth'
-import { HostStatement, HostTeam, HostTemplates, PropertyExtras } from './pages/host/HostGrowth'
+import { HostStatement, PropertyExtras } from './pages/host/HostGrowth'
+import { HostFinanceHome, HostFinanceLayout, HostInvoices, HostPayoutMethod, HostStatements, HostTransfers } from './pages/host/HostFinance'
 import { AdminAnalytics, AdminContent, AdminCoupons, AdminStaff } from './pages/admin/AdminGrowth'
 
 const hostLinks = [
@@ -45,9 +47,7 @@ const hostLinks = [
   ['/host/bookings', 'calendar-check', 'الحجوزات', 'Bookings'],
   ['/host/services', 'sparkles', 'اطلب خدمات', 'Services'],
   ['/host/reports', 'bar-chart-3', 'تقاريري', 'Reports'],
-  ['/host/statement', 'file-spreadsheet', 'كشف الحساب', 'Statement'],
-  ['/host/templates', 'message-square-text', 'الرسائل التلقائية', 'Auto messages'],
-  ['/host/team', 'users', 'فريق الإدارة', 'Co-hosts'],
+  ['/host/finance', 'wallet', 'المعاملات المالية', 'Finance'],
   ['/host/inbox', 'message-square', 'رسائل الضيوف', 'Guests'],
   ['/host/claims', 'shield-alert', 'طلبات التعويض', 'Claims'],
   ['/host/support', 'life-buoy', 'الدعم والمساعدة', 'Support'],
@@ -110,7 +110,6 @@ export default function App() {
           <Route path="bookings" element={<RequireUser><Bookings /></RequireUser>} />
           <Route path="favorites" element={<RequireUser><Favorites /></RequireUser>} />
           <Route path="profile" element={<RequireUser><Profile /></RequireUser>} />
-          <Route path="notifications" element={<RequireUser><Notifications /></RequireUser>} />
           <Route path="support" element={<RequireUser><Support /></RequireUser>} />
           <Route path="verification" element={<RequireUser><Verification /></RequireUser>} />
           <Route path="claims" element={<RequireUser><Claims /></RequireUser>} />
@@ -132,9 +131,17 @@ export default function App() {
           <Route path="support" element={<Support />} />
           <Route path="calendar" element={<HostCalendar />} />
           <Route path="properties/:id/extras" element={<PropertyExtras />} />
-          <Route path="team" element={<HostTeam />} />
-          <Route path="templates" element={<HostTemplates />} />
+          <Route path="templates" element={<Navigate to="/host/inbox?page=quick-replies" replace />} />
           <Route path="statement" element={<HostStatement />} />
+          <Route path="finance">
+            <Route index element={<HostFinanceHome />} />
+            <Route element={<HostFinanceLayout />}>
+              <Route path="transfers" element={<HostTransfers />} />
+              <Route path="invoices" element={<HostInvoices />} />
+              <Route path="statements" element={<HostStatements />} />
+              <Route path="payout" element={<HostPayoutMethod />} />
+            </Route>
+          </Route>
         </Route>
 
         <Route path="provider" element={<DashLayout roles={['Provider', 'Admin']} links={providerLinks} title="مقدم الخدمة · Provider" />}>

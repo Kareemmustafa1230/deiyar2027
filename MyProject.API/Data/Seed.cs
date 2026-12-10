@@ -24,7 +24,13 @@ public static class Seed
         "1631049307264-da0ec9d70304", "1618773928121-c32242e63f39", "1540518614846-7eded433c457", "1552321554-5fefe8c9ef14",
     ];
 
-    static string Img(string id) => U + id + Q;
+    // Al Khobar Corniche by Francisco Anzola, CC BY 2.0, via Wikimedia Commons (the license requires this credit next to the photo).
+    public const string KhobarImage = "https://upload.wikimedia.org/wikipedia/commons/thumb/7/7b/Al_Khobar_Corniche_%2812482233074%29.jpg/1280px-Al_Khobar_Corniche_%2812482233074%29.jpg";
+    public const string KhobarImageCredit = "Francisco Anzola · CC BY 2.0";
+    public const string KhobarImageCreditUrl = "https://commons.wikimedia.org/wiki/File:Al_Khobar_Corniche_(12482233074).jpg";
+    public const string AlUlaImage = "https://images.unsplash.com/photo-1742218410244-6eb97a4a6229?auto=format&fit=crop&w=1400&q=80";
+
+    static string Img(string id) => id.StartsWith("https://") ? id : U + id + Q;
 
     public static async Task Run(AppDb db)
     {
@@ -39,16 +45,18 @@ public static class Seed
             ("مكة المكرمة", "Makkah", 21.3891, 39.8579, "1591604129939-f1efa4d9f7fa", ["العزيزية", "الشوقية", "النسيم"], ["Al Aziziyah", "Ash Shawqiyah", "An Naseem"]),
             ("المدينة المنورة", "Madinah", 24.5247, 39.5692, "1565552645632-d725f8bfc19a", ["قباء", "العزيزية", "الدفاع"], ["Quba", "Al Aziziyah", "Ad Difa"]),
             ("الدمام", "Dammam", 26.4207, 50.0888, "1582407947304-fd86f028f716", ["الشاطئ", "الفيصلية", "النخيل"], ["Ash Shati", "Al Faisaliyah", "An Nakheel"]),
-            ("الخبر", "Khobar", 26.2172, 50.1971, "1597212720158-e21dad559189", ["الكورنيش", "العقربية", "الحزام الذهبي"], ["Corniche", "Al Aqrabiyah", "Golden Belt"]),
+            ("الخبر", "Khobar", 26.2172, 50.1971, KhobarImage, ["الكورنيش", "العقربية", "الحزام الذهبي"], ["Corniche", "Al Aqrabiyah", "Golden Belt"]),
             ("أبها", "Abha", 18.2164, 42.5053, "1605649487212-47bdab064df7", ["السودة", "المنسك", "الضباب"], ["Al Soudah", "Al Mansak", "Ad Dabab"]),
             ("الطائف", "Taif", 21.2703, 40.4158, "1572252009286-268acec5ca0a", ["الهدا", "الشفا", "الحوية"], ["Al Hada", "Ash Shafa", "Al Hawiyah"]),
-            ("العلا", "AlUla", 26.6084, 37.9232, "1586183189334-1c2dd6b7c5ea", ["الواحة", "العذيب"], ["The Oasis", "Al Udhayb"]),
+            ("العلا", "AlUla", 26.6084, 37.9232, "1742218410244-6eb97a4a6229", ["الواحة", "العذيب"], ["The Oasis", "Al Udhayb"]),
         ];
         var cityEntities = cities.Select(c => new City
         {
             NameAr = c.ar, NameEn = c.en, ImageUrl = Img(c.img),
             Districts = c.dAr.Select((d, i) => new District { NameAr = d, NameEn = c.dEn[i] }).ToList(),
         }).ToList();
+        var khobar = cityEntities.First(c => c.NameEn == "Khobar");
+        (khobar.ImageCredit, khobar.ImageCreditUrl) = (KhobarImageCredit, KhobarImageCreditUrl);
         db.Cities.AddRange(cityEntities);
 
         // ---------- Property types ----------

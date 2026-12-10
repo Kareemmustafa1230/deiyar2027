@@ -9,7 +9,8 @@ public enum TicketPriority { Low, Normal, High, Urgent }
 public enum CancelledBy { Guest, Host, Platform }
 public enum PropertyDocumentKind { Permit, Ownership, Other }
 public enum ClaimantRole { Host, Guest }
-public enum ClaimStatus { UnderReview, Approved, PartiallyApproved, Rejected }
+/// <summary>NeedsInfo: the admin asked the claimant for more; their reply puts it back under review.</summary>
+public enum ClaimStatus { UnderReview, Approved, PartiallyApproved, Rejected, NeedsInfo }
 public enum EvidencePhase { Before, After, Document }
 public enum TransferKind { HostPayout, GuestRefund, Compensation }
 public enum TransferStatus { Pending, Processing, Paid, Failed, Cancelled, Approved, Rejected }
@@ -118,6 +119,13 @@ public class CancellationPolicy
     public bool IsDefault { get; set; }
     /// <summary>When true the guest service fee is refunded with the same percentage as the stay amount.</summary>
     public bool RefundServiceFee { get; set; }
+    /// <summary>Rules count hours before this Saudi hour on the check-in date (e.g. 12 = noon) instead of the unit's check-in time.</summary>
+    public int? DeadlineHour { get; set; }
+    /// <summary>False for a strict policy: the guest can neither cancel nor change dates.</summary>
+    public bool GuestCanCancel { get; set; } = true;
+    /// <summary>Shown to hosts when choosing: 1 recommended, -1 not recommended, 0 neutral.</summary>
+    public int Recommendation { get; set; }
+    public int SortOrder { get; set; }
     public List<CancellationRule> Rules { get; set; } = [];
 }
 
@@ -172,6 +180,22 @@ public class ClaimItem
     public string Title { get; set; } = "";
     public string? Description { get; set; }
     public decimal Amount { get; set; }
+}
+
+/// <summary>The follow-up conversation on a claim between the claimant, the other party and the platform.</summary>
+public class ClaimMessage
+{
+    public int Id { get; set; }
+    public Guid ClaimId { get; set; }
+    public Guid SenderId { get; set; }
+    public User? Sender { get; set; }
+    /// <summary>Admin, Claimant or Respondent.</summary>
+    public string SenderRole { get; set; } = "";
+    public string Body { get; set; } = "";
+    public List<Guid> FileIds { get; set; } = [];
+    /// <summary>Set on an admin message that asked the claimant for more information.</summary>
+    public bool RequestsInfo { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
 public class ClaimEvidence
@@ -231,6 +255,10 @@ public class Transfer
     public DateTime? ApprovedAt { get; set; }
     public string? RejectionReason { get; set; }
     public Guid? ProofFileId { get; set; }
+    /// <summary>The owner's bank account at the moment the payout was created, so history stays correct if they change it later.</summary>
+    public string? PayoutBankName { get; set; }
+    public string? PayoutAccountName { get; set; }
+    public string? PayoutIban { get; set; }
     /// <summary>The bank details the owner had on file when asking, kept even if they change them later.</summary>
     public string? BankDetails { get; set; }
     public string? IdempotencyKey { get; set; }
@@ -250,6 +278,8 @@ public class GuestRating
     public User? Guest { get; set; }
     public int Score { get; set; }
     public string Comment { get; set; } = "";
+    /// <summary>Set when the host edits the rating (allowed for Reviews.EditDays after posting).</summary>
+    public DateTime? UpdatedAt { get; set; }
     public bool IsHidden { get; set; }
     public string? ModerationReason { get; set; }
     public Guid? ModeratedById { get; set; }

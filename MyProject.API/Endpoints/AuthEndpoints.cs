@@ -6,12 +6,25 @@ using MyProject.API.Services;
 namespace MyProject.API.Endpoints;
 
 public record SendOtpReq(string Phone, string Mode);
-public record VerifyReq(string Phone, string Code, string? FullName, string? Email, UserRole? Role, bool AcceptTerms, string? ReferralCode = null);
+public record VerifyReq(string Phone, string Code, string? FullName, string? Email, UserRole? Role, bool AcceptTerms, string? ReferralCode = null, string? SocialTicket = null);
+public record SocialReq(string Provider, string IdToken, string? FullName);
+public record DeleteMeReq(string? Reason);
 public record UpdateMeReq(string FullName, string? Email, string? Phone, string? Address, DateOnly? BirthDate, string? AvatarUrl, string? Bio);
 
 public static class AuthEndpoints
 {
     public static string Normalize(string phone) => new(phone.Where(char.IsDigit).ToArray());
+
+    static void LogLogin(AppDb db, HttpContext http, Guid userId)
+    {
+        var device = http.Request.Headers["X-Device-Id"].FirstOrDefault();
+        var ua = http.Request.Headers.UserAgent.ToString();
+        db.LoginEvents.Add(new LoginEvent
+        {
+            UserId = userId, Ip = http.Connection.RemoteIpAddress?.ToString(),
+            DeviceId = device is { Length: > 0 and <= 64 } ? device : null, UserAgent = ua.Length > 300 ? ua[..300] : ua,
+        });
+    }
 
     public static void MapAuth(this WebApplication app)
     {
@@ -22,6 +35,7 @@ public static class AuthEndpoints
             var phone = Normalize(req.Phone);
             if (phone.Length < 9) return Results.BadRequest(new { error = "invalid_phone" });
             var exists = await db.Users.AnyAsync(u => u.Phone == phone);
+            // "any" is used after Google/Apple sign-in: the number may be new or already registered.
             if (req.Mode == "login" && !exists) return Results.NotFound(new { error = "not_registered" });
             if (req.Mode == "register" && exists) return Results.Conflict(new { error = "already_registered" });
 
@@ -51,9 +65,36 @@ public static class AuthEndpoints
             return Results.Ok(new { sent = true, channel, devCode = showCode ? code : null });
         });
 
-        g.MapPost("/verify", async (VerifyReq req, HttpContext http, AppDb db, TokenService tokens, ReferralService referrals) =>
+        // Google / Apple sign-in. A linked account gets a token straight away; a new one gets a ticket and confirms a phone
+        // number once (send-otp with mode "any", then verify with socialTicket), so every account still has a verified phone.
+        g.MapPost("/social", async (SocialReq req, HttpContext http, AppDb db, TokenService tokens, SocialAuth social, ILogger<Program> log) =>
+        {
+            var provider = (req.Provider ?? "").ToLowerInvariant();
+            if (provider is not ("google" or "apple")) return Results.BadRequest(new { error = "invalid_provider" });
+            if (social.ClientIds(provider).Length == 0) return Results.Json(new { error = "social_not_configured" }, statusCode: 503);
+            SocialIdentity? id;
+            try { id = await social.Validate(provider, req.IdToken); }
+            catch (Exception e) { log.LogWarning(e, "Could not check {Provider} token", provider); return Results.Json(new { error = "social_unavailable" }, statusCode: 502); }
+            if (id == null) return Results.BadRequest(new { error = "invalid_social_token" });
+            // Apple sends the name only to the app, and only the first time.
+            if (string.IsNullOrWhiteSpace(id.Name) && !string.IsNullOrWhiteSpace(req.FullName)) id = id with { Name = req.FullName.Trim() };
+
+            var user = provider == "google"
+                ? await db.Users.FirstOrDefaultAsync(u => u.GoogleId == id.Subject)
+                : await db.Users.FirstOrDefaultAsync(u => u.AppleId == id.Subject);
+            if (user == null) return Results.Ok(new { needsPhone = true, ticket = social.CreateTicket(id), name = id.Name, email = id.Email });
+            if (!user.IsActive || user.DeletedAt != null) return Results.Json(new { error = "account_disabled" }, statusCode: 403);
+            LogLogin(db, http, user.Id);
+            await db.SaveChangesAsync();
+            return Results.Ok(new { token = tokens.Create(user), user = user.ToDto() });
+        });
+
+        g.MapPost("/verify", async (VerifyReq req, HttpContext http, AppDb db, TokenService tokens, ReferralService referrals, SocialAuth social) =>
         {
             var phone = Normalize(req.Phone);
+            SocialIdentity? linking = null;
+            if (!string.IsNullOrEmpty(req.SocialTicket) && (linking = social.ReadTicket(req.SocialTicket)) == null)
+                return Results.BadRequest(new { error = "social_ticket_expired" });
             var otp = await db.OtpCodes.FirstOrDefaultAsync(o => o.Phone == phone);
             if (otp == null || otp.ExpiresAt < DateTime.UtcNow) return Results.BadRequest(new { error = "code_expired" });
             if (otp.Code != req.Code)
@@ -69,11 +110,12 @@ public static class AuthEndpoints
             var isNew = user == null;
             if (user == null)
             {
-                if (string.IsNullOrWhiteSpace(req.FullName)) return Results.BadRequest(new { error = "name_required" });
+                var fullName = string.IsNullOrWhiteSpace(req.FullName) ? linking?.Name : req.FullName;
+                if (string.IsNullOrWhiteSpace(fullName)) return Results.BadRequest(new { error = "name_required" });
                 if (!req.AcceptTerms) return Results.BadRequest(new { error = "terms_required" });
                 user = new User
                 {
-                    Phone = phone, FullName = req.FullName.Trim(), Email = req.Email,
+                    Phone = phone, FullName = fullName.Trim(), Email = string.IsNullOrWhiteSpace(req.Email) ? linking?.Email : req.Email,
                     Role = req.Role is UserRole.Host or UserRole.Provider ? req.Role.Value : UserRole.Guest,
                 };
                 db.Users.Add(user);
@@ -81,14 +123,21 @@ public static class AuthEndpoints
             else if (!user.IsActive) return Results.Json(new { error = "account_disabled" }, statusCode: 403);
             else if (req.Role is UserRole.Host && user.Role == UserRole.Guest) user.Role = UserRole.Host; // guests can become hosts
 
+            if (linking != null)
+            {
+                var current = linking.Provider == "google" ? user.GoogleId : user.AppleId;
+                if (current != null && current != linking.Subject) return Results.Conflict(new { error = "phone_linked_to_other_account" });
+                var takenBy = linking.Provider == "google"
+                    ? await db.Users.AnyAsync(u => u.GoogleId == linking.Subject && u.Id != user.Id)
+                    : await db.Users.AnyAsync(u => u.AppleId == linking.Subject && u.Id != user.Id);
+                if (takenBy) return Results.Conflict(new { error = "social_already_linked" });
+                if (linking.Provider == "google") user.GoogleId = linking.Subject; else user.AppleId = linking.Subject;
+                if (string.IsNullOrWhiteSpace(user.Email) && linking.Email != null) user.Email = linking.Email;
+            }
+
             await db.SaveChangesAsync();
             if (isNew) await referrals.OnSignup(user, req.ReferralCode);
-            var device = http.Request.Headers["X-Device-Id"].FirstOrDefault();
-            db.LoginEvents.Add(new LoginEvent
-            {
-                UserId = user.Id, Ip = http.Connection.RemoteIpAddress?.ToString(),
-                DeviceId = device is { Length: > 0 and <= 64 } ? device : null, UserAgent = http.Request.Headers.UserAgent.ToString() is { } ua && ua.Length > 300 ? ua[..300] : http.Request.Headers.UserAgent.ToString(),
-            });
+            LogLogin(db, http, user.Id);
             await db.SaveChangesAsync();
             return Results.Ok(new { token = tokens.Create(user), user = user.ToDto() });
         });
@@ -117,8 +166,23 @@ public static class AuthEndpoints
             return Results.Ok(new { token = tokens.Create(u), user = u.ToDto() });
         });
 
-        me.MapGet("/notifications", async (ClaimsPrincipal p, AppDb db) =>
-            await db.Notifications.Where(n => n.UserId == p.UserId()).OrderByDescending(n => n.CreatedAt).Take(50).ToListAsync());
+        // Without ?page: the latest 50 (website bell). With ?page: that page of the full history.
+        // The user deletes their own account from the app (required by the App Store). Same rules as an admin delete:
+        // not while a stay is active, a claim is open or money is owed either way.
+        me.MapPost("/delete", async (DeleteMeReq? req, ClaimsPrincipal p, AppDb db, PrivateFiles files, LedgerService ledger, AuditService audit) =>
+        {
+            var u = await db.Users.FindAsync(p.UserId());
+            if (u == null || u.DeletedAt != null) return Results.Unauthorized();
+            if (u.Role == UserRole.Admin) return Results.BadRequest(new { error = "cannot_delete_admin" });
+            var reason = string.IsNullOrWhiteSpace(req?.Reason) ? "حذف بطلب المستخدم" : $"حذف بطلب المستخدم: {req.Reason.Trim()[..Math.Min(req.Reason.Trim().Length, 300)]}";
+            return await AccountDeletion.Delete(u, reason, db, files, ledger, audit) is { } error ? Results.Conflict(new { error }) : Results.Ok();
+        });
+
+        me.MapGet("/notifications", async (int? page, int? pageSize, HttpContext http, ClaimsPrincipal p, AppDb db) =>
+        {
+            var q = db.Notifications.Where(n => n.UserId == p.UserId()).OrderByDescending(n => n.CreatedAt);
+            return page == null ? await q.Take(50).ToListAsync() : await (await q.Page(http, page, pageSize)).ToListAsync();
+        });
 
         me.MapPost("/notifications/read", async (ClaimsPrincipal p, AppDb db) =>
         {

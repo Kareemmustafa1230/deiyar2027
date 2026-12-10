@@ -71,7 +71,7 @@ public static class PublicEndpoints
             {
                 hero = await db.Offers.Where(o => o.IsActive && o.Kind == "hero").OrderBy(o => o.Order).ToListAsync(),
                 offers = await db.Offers.Where(o => o.IsActive && o.Kind == "offer").OrderBy(o => o.Order).ToListAsync(),
-                cities = await db.Cities.Select(c => new { c.Id, c.NameAr, c.NameEn, c.ImageUrl, count = approved.Count(x => x.CityId == c.Id) }).ToListAsync(),
+                cities = await db.Cities.Select(c => new { c.Id, c.NameAr, c.NameEn, c.ImageUrl, c.ImageCredit, c.ImageCreditUrl, count = approved.Count(x => x.CityId == c.Id) }).ToListAsync(),
                 types = await db.PropertyTypes.Select(t => new { t.Id, t.NameAr, t.NameEn, t.Icon, count = approved.Count(x => x.TypeId == t.Id) }).ToListAsync(),
                 featured = await approved.Where(x => x.IsFeatured || x.DiscountPercent > 0).OrderByDescending(x => x.DiscountPercent).Take(8).Select(Map.Card).ToListAsync(),
                 recommended = await Recommend(db, uid, 8),
@@ -184,17 +184,27 @@ public static class PublicEndpoints
             var hasBooking = uid != null && await db.Bookings.AnyAsync(b => b.PropertyId == id && b.GuestId == uid && b.Status != BookingStatus.Cancelled);
             var exact = hasBooking || uid == x.HostId;
             var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            // Show the policy that will actually be applied: the unit's own text, else its chosen policy, else the platform default.
+            var policyText = x.CancellationPolicy;
+            if (string.IsNullOrWhiteSpace(policyText))
+            {
+                var pol = x.CancellationPolicyId is { } pid
+                    ? await db.CancellationPolicies.FirstOrDefaultAsync(c => c.Id == pid)
+                    : await db.CancellationPolicies.FirstOrDefaultAsync(c => c.IsDefault && c.IsActive);
+                policyText = pol == null ? "" : $"{pol.NameAr}: {pol.Description}";
+            }
 
             return Results.Ok(new
             {
                 x.Id, x.Code, x.Title, x.Description, x.Address, x.Area, x.Rooms, x.MasterRooms, x.SingleBeds, x.DoubleBeds,
                 x.Bathrooms, x.Pools, x.Capacity, x.PricePerNight, price = x.EffectivePrice, x.DiscountPercent, x.Deposit,
-                x.FreeCancellation, x.CancellationPolicy, x.CheckInTime, x.CheckOutTime, x.VideoUrl, x.LocationGuaranteed, x.TourismLicense,
+                x.FreeCancellation, CancellationPolicy = policyText, x.CheckInTime, x.CheckOutTime, x.VideoUrl, x.LocationGuaranteed, x.TourismLicense,
                 x.Rating, x.ReviewsCount, x.Status, x.Direction, x.IsFeatured, x.CancellationPolicyId,
                 city = new Name(x.City!.NameAr, x.City.NameEn), district = new Name(x.District!.NameAr, x.District.NameEn),
                 type = new Name(x.Type!.NameAr, x.Type.NameEn), x.CityId, x.DistrictId, x.TypeId,
                 lat = exact ? x.Lat : Math.Round(x.Lat, 2), lng = exact ? x.Lng : Math.Round(x.Lng, 2), exact,
                 images = x.Images.OrderBy(i => i.Order).Select(i => i.Url),
+                photos = x.Images.OrderBy(i => i.Order).Select(i => new { i.Url, i.Room }),
                 lookups = x.Lookups.Select(l => new { l.Id, kind = l.Kind.ToString(), l.NameAr, l.NameEn, l.Icon }),
                 host = new
                 {
@@ -216,10 +226,11 @@ public static class PublicEndpoints
             });
         });
 
-        api.MapGet("/properties/{id:guid}/reviews", async (Guid id, AppDb db) =>
+        api.MapGet("/properties/{id:guid}/reviews", async (Guid id, HttpContext http, int? page, int? pageSize, AppDb db) =>
         {
             var reviews = db.Reviews.Where(r => r.PropertyId == id && !r.IsHidden);
-            var rows = await reviews.OrderByDescending(r => r.CreatedAt).Take(MaxListedReviews).Select(r => new
+            var ordered = reviews.OrderByDescending(r => r.CreatedAt);
+            var rows = await (page == null ? ordered.Take(MaxListedReviews) : await ordered.Page(http, page, pageSize)).Select(r => new
             {
                 r.Id, r.Overall, r.Comment, r.HostReply, r.CreatedAt, r.Photos, guest = r.Guest!.FullName, avatar = r.Guest.AvatarUrl, guestSince = r.Guest.CreatedAt,
                 stay = db.Bookings.Where(b => b.Id == r.BookingId).Select(b => new { b.CheckIn, b.CheckOut }).FirstOrDefault(),
@@ -273,27 +284,31 @@ public static class PublicEndpoints
             return new { avgNight = Math.Round(avg), monthly, low = Math.Round(monthly * 0.75m / 10) * 10, high = Math.Round(monthly * 1.3m / 10) * 10, occupancy };
         });
 
-        api.MapGet("/services", async (int? categoryId, string? q, AppDb db) =>
+        api.MapGet("/services", async (int? categoryId, string? q, HttpContext http, int? page, int? pageSize, AppDb db) =>
         {
             var s = db.Services.Where(x => x.IsActive && x.Provider!.IsActive);
             if (categoryId is { } c) s = s.Where(x => x.CategoryId == c);
             if (!string.IsNullOrWhiteSpace(q)) s = s.Where(x => EF.Functions.ILike(x.Title, $"%{q}%"));
-            return await s.OrderByDescending(x => x.Rating).Select(x => new
+            return await (await s.OrderByDescending(x => x.Rating).Select(x => new
             {
                 x.Id, x.Title, x.Description, x.Price, x.DurationMinutes, x.ImageUrl, x.Rating, x.ReviewsCount, x.CategoryId,
                 category = new Name(x.Category!.NameAr, x.Category.NameEn),
                 provider = new { x.Provider!.Id, x.Provider.FullName, x.Provider.AvatarUrl },
-            }).ToListAsync();
+            }).Page(http, page, pageSize)).ToListAsync();
         });
 
-        api.MapGet("/providers", async (AppDb db) =>
-            await db.Users.Where(u => u.Role == UserRole.Provider && u.IsActive).Select(u => new
+        // sort: rating (default) or reviews.
+        api.MapGet("/providers", async (string? sort, HttpContext http, int? page, int? pageSize, AppDb db) =>
+        {
+            var rows = db.Users.Where(u => u.Role == UserRole.Provider && u.IsActive).Select(u => new
             {
                 u.Id, u.FullName, u.AvatarUrl, u.Bio,
                 rating = db.Services.Where(s => s.ProviderId == u.Id).Average(s => (double?)s.Rating) ?? 0,
                 reviews = db.Services.Where(s => s.ProviderId == u.Id).Sum(s => s.ReviewsCount),
                 services = db.Services.Count(s => s.ProviderId == u.Id && s.IsActive),
-            }).OrderByDescending(u => u.rating).ToListAsync());
+            });
+            return await (await (sort == "reviews" ? rows.OrderByDescending(u => u.reviews) : rows.OrderByDescending(u => u.rating)).Page(http, page, pageSize)).ToListAsync();
+        });
 
         api.MapGet("/providers/{id:guid}", async (Guid id, AppDb db) =>
         {

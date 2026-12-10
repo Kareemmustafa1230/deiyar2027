@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom'
 import { ShieldCheck } from 'lucide-react'
 import { DashHeader } from '../../components/DashLayout'
 import { Confirm, Img } from '../../components/ui'
-import { EmptyRow, Loadable, Pill, errorText } from '../../components/kit'
+import { EmptyRow, Loadable, Pager, Pill, errorText } from '../../components/kit'
 import { api } from '../../lib/api'
-import { useFetch, useToast } from '../../lib/store'
+import { usePagedTable, useToast } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
 
 const kinds = { phone: ['رقم جوال', 'Phone number'], link: ['رابط', 'Link'], email: ['بريد إلكتروني', 'E-mail'], social: ['حساب تواصل اجتماعي', 'Social account'] }
@@ -19,7 +19,7 @@ const actions = {
 export function AdminChatSafety() {
   const { t, date, time, num } = useLang()
   const toast = useToast()
-  const st = useFetch('/api/admin/chat-safety')
+  const st = usePagedTable('/api/admin/chat-safety', 20)
   const [lift, setLift] = useState(null)
   const when = (d) => `${date(d, { day: 'numeric', month: 'short' })} ${time(d)}`
   return (
@@ -60,6 +60,7 @@ export function AdminChatSafety() {
           </div>
         )}
       </Loadable>
+      <Pager page={st.page} total={st.total} pageSize={st.pageSize} onChange={st.setPage} />
       <Confirm open={!!lift} onClose={() => setLift(null)} title={t('هل تريد رفع تقييد المحادثة؟', 'Lift the chat restriction?')}
         text={t(`يمكن لـ ${lift?.user.fullName} الإرسال من جديد، ولن تُحتسب عليه المخالفات السابقة.`, `${lift?.user.fullName} can send messages again and earlier strikes stop counting.`)}
         onConfirm={async () => {

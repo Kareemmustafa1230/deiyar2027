@@ -36,6 +36,8 @@ if (builder.Configuration["Sentry:Dsn"] is { Length: > 0 } sentryDsn)
 
 builder.Services.AddOpenApi();
 builder.Services.AddDbContext<AppDb>(o => o.UseNpgsql(builder.Configuration.GetConnectionString("Default"), x => x.UseNetTopologySuite()));
+// A failing background job (push, SMS, payment sweep…) is logged by the job itself; it must never stop the whole API.
+builder.Services.Configure<HostOptions>(o => o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore);
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSignalR().AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
@@ -48,6 +50,7 @@ if (!builder.Environment.IsDevelopment() && builder.Configuration["Jwt:Key"]?.St
 }
 
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddSingleton<SocialAuth>();
 builder.Services.AddScoped<Notifier>();
 builder.Services.AddScoped<PricingService>();
 builder.Services.AddScoped<ChatGuard>();
@@ -71,6 +74,8 @@ builder.Services.AddSingleton<OutboundQueue>();
 builder.Services.AddHostedService<OutboundWorker>();
 builder.Services.AddSingleton<WebPushService>();
 builder.Services.AddHostedService<WebPushWorker>();
+builder.Services.AddSingleton<MobilePushService>();
+builder.Services.AddHostedService<MobilePushWorker>();
 builder.Services.AddScoped<ReferralService>();
 builder.Services.AddScoped<CalendarSync>();
 builder.Services.AddHostedService<PlatformJobs>();
@@ -121,17 +126,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
             foreach (var c in identity.FindAll(System.Security.Claims.ClaimTypes.Role).ToList()) identity.RemoveClaim(c);
             identity.AddClaim(new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, user.Role.ToString()));
             if (user.Role == MyProject.API.Data.UserRole.Admin && user.StaffPermissions != null) identity.AddClaim(new System.Security.Claims.Claim("perms", user.StaffPermissions));
-            // Co-host token: the member acts as the owner (their id becomes the owner's), and "actor" keeps who really did it.
-            if (identity.FindFirst("acting_host")?.Value is { } hostText && Guid.TryParse(hostText, out var hostId))
-            {
-                var owner = await db.HostTeam.AsNoTracking().Where(t => t.HostId == hostId && t.MemberId == uid && t.Host!.IsActive).Select(t => t.Host!.Role).FirstOrDefaultAsync();
-                if (owner is not (MyProject.API.Data.UserRole.Host or MyProject.API.Data.UserRole.Admin)) { ctx.Fail("team_access_removed"); return; }
-                identity.RemoveClaim(identity.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!);
-                identity.AddClaim(new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, hostId.ToString()));
-                identity.AddClaim(new System.Security.Claims.Claim("actor", uid.ToString()));
-                foreach (var c in identity.FindAll(System.Security.Claims.ClaimTypes.Role).ToList()) identity.RemoveClaim(c);
-                identity.AddClaim(new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Host"));
-            }
+            // Tokens from the removed co-host feature no longer grant anything; the person signs in again as themselves.
+            if (identity.FindFirst("acting_host") != null) { ctx.Fail("session_expired"); return; }
         },
     };
 });
@@ -158,6 +154,7 @@ using (var scope = app.Services.CreateScope())
     // It does nothing if the database already has data.
     if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("SeedDemoData")) { await Seed.Run(db); await Seed.DemoMessages(db); }
     await BookingOps.EnsureSettings(db);
+    await BookingOps.EnsureDefaultPolicy(db);
     await GrowthEndpoints.EnsureContent(db);
     await scope.ServiceProvider.GetRequiredService<LedgerService>().Backfill();
 }
@@ -167,15 +164,18 @@ if (app.Environment.IsDevelopment()) app.MapOpenApi();
 app.UseCors();
 app.UseDefaultFiles(); // serves wwwroot/index.html (the built frontend) at "/"
 app.UseStaticFiles();
+// Uploaded photos (local storage) live here; the /uploads endpoint below serves them.
+var uploadsDir = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "uploads"));
+Directory.CreateDirectory(uploadsDir);
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 app.UseMiddleware<StaffPermissionMiddleware>();
-app.UseMiddleware<TeamGuardMiddleware>();
 
 app.MapAuth();
 app.MapPublic();
 app.MapGuest();
+app.MapInbox();
 app.MapHost();
 app.MapProvider();
 app.MapAdmin();
@@ -185,6 +185,7 @@ app.MapVerification();
 app.MapClaims();
 app.MapChatSafety();
 app.MapPayments();
+app.MapHostFinance();
 app.MapAdminOps();
 app.MapGrowth();
 app.MapSeo();
@@ -194,7 +195,15 @@ app.MapHub<NotificationHub>("/hubs/notifications");
 // every other path returns index.html so client-side routes (/property/12, /admin, ...) work on refresh.
 app.Map("/api/{**rest}", () => Results.NotFound());
 app.Map("/hubs/{**rest}", () => Results.NotFound());
-app.Map("/uploads/{**rest}", () => Results.NotFound());
+// Existing uploads are served here (a matched endpoint would stop the static-file middleware from serving them);
+// a missing one is a 404 rather than the React app.
+app.MapGet("/uploads/{**rest}", (string rest) =>
+{
+    var path = Path.GetFullPath(Path.Combine(uploadsDir, rest));
+    if (!path.StartsWith(uploadsDir + Path.DirectorySeparatorChar) || !File.Exists(path)) return Results.NotFound();
+    new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider().TryGetContentType(path, out var type);
+    return Results.File(path, type ?? "application/octet-stream", enableRangeProcessing: true);
+});
 // Property pages get their own title/description/image tags so links shared on WhatsApp and X show a preview.
 app.MapGet("/property/{id:guid}", SeoEndpoints.PropertyPage);
 app.MapFallbackToFile("index.html");

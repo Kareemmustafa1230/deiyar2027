@@ -1,11 +1,12 @@
 import { useState } from 'react'
+import { errorText, Pager } from '../../components/kit'
 import { Link } from 'react-router-dom'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { CalendarDays, Eye, EyeOff, KeyRound, Pencil, Plus, Trash2, ExternalLink } from 'lucide-react'
 import { DashHeader, Table } from '../../components/DashLayout'
 import { Confirm, Empty, Img, PageLoader, RatingPill, StatCard, StatusBadge } from '../../components/ui'
 import { api } from '../../lib/api'
-import { useAuth, useFetch, useToast } from '../../lib/store'
+import { useAuth, useFetch, useToast, usePagedTable } from '../../lib/store'
 import { useLang } from '../../lib/i18n'
 
 export function ChartTip({ active, payload, label, money }) {
@@ -94,13 +95,14 @@ export function HostHome() {
 }
 
 export function HostProperties() {
-  const { data, loading, reload } = useFetch('/api/host/properties')
+  const propsSt = usePagedTable('/api/host/properties', 12)
+  const { data, loading, reload } = propsSt
   const review = useFetch('/api/host/properties/review-status')
   const { t, n, money } = useLang()
   const toast = useToast()
   const [del, setDel] = useState(null)
   const [hide, setHide] = useState(null)
-  if (loading) return <PageLoader />
+  if (loading && !data) return <PageLoader />
   return (
     <div>
       <DashHeader title={t('أماكني', 'My properties')} subtitle={t('أضف أماكنك وعدّلها أو أخفِها', 'Add, edit and hide your listings')}
@@ -120,15 +122,18 @@ export function HostProperties() {
                 <div className="text-xs text-ink/50">{p.code} · {n(p.type)} · {n(p.city)}</div>
                 <div className="mt-1 line-clamp-1 font-semibold">{p.title}</div>
                 <div className="mt-1 text-sm">{money(p.price)} <span className="text-ink/50">/ {t('ليلة', 'night')}</span></div>
+                {p.status === 'Pending' && <div className="mt-2 rounded-xl bg-gold/15 p-2 text-xs text-amber-800">{t('بانتظار موافقة الإدارة — لا تظهر للضيوف حتى تُعتمد', 'Awaiting admin approval — hidden from guests until approved')}</div>}
                 {(() => { const r = review.data?.find((x) => x.id === p.id); return r?.reviewReason && ['Rejected', 'Hidden'].includes(p.status) ? <div className="mt-2 rounded-xl bg-coral/10 p-2 text-xs text-coral">{t('سبب الإدارة:', 'Reason:')} {r.reviewReason}</div> : null })()}
                 <div className="mt-4 grid grid-cols-5 gap-2">
                   <Link to={`/host/properties/${p.id}`} className="btn-soft btn-sm" title={t('عدّل', 'Edit')}><Pencil className="size-4" /></Link>
                   <Link to={`/host/calendar?property=${p.id}`} className="btn-ghost btn-sm" title={t('التقويم والأسعار', 'Calendar & pricing')}><CalendarDays className="size-4" /></Link>
                   <Link to={`/host/properties/${p.id}/extras`} className="btn-ghost btn-sm" title={t('الترخيص، دليل الوصول، مزامنة التقويم', 'Licence, arrival guide, calendar sync')}><KeyRound className="size-4" /></Link>
                   <Link to={`/property/${p.id}`} className="btn-ghost btn-sm" title={t('عرض', 'View')}><ExternalLink className="size-4" /></Link>
-                  <button className="btn-ghost btn-sm" disabled={!['Approved', 'Hidden'].includes(p.status)} onClick={() => setHide(p)} title={t('إخفاء/إظهار', 'Hide/show')}>
+                  {(() => { const r = review.data?.find((x) => x.id === p.id); const adminHidden = p.status === 'Hidden' && r && !r.hiddenByHost; return (
+                  <button className="btn-ghost btn-sm" disabled={!['Approved', 'Hidden'].includes(p.status) || adminHidden} onClick={() => setHide(p)}
+                    title={adminHidden ? t('أخفتها الإدارة — لا تظهر إلا بموافقتها', 'Hidden by the admin — only the admin can show it') : p.status === 'Pending' ? t('بانتظار موافقة الإدارة', 'Awaiting admin approval') : t('إخفاء/إظهار', 'Hide/show')}>
                     {p.status === 'Hidden' ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
-                  </button>
+                  </button>) })()}
                   <button className="btn-danger btn-sm" onClick={() => setDel(p)} title={t('احذف', 'Delete')}><Trash2 className="size-4" /></button>
                 </div>
               </div>
@@ -136,6 +141,7 @@ export function HostProperties() {
           ))}
         </div>
       )}
+      <Pager page={propsSt.page} total={propsSt.total} pageSize={propsSt.pageSize} onChange={propsSt.setPage} />
       <Confirm open={!!del} onClose={() => setDel(null)} danger title={t('هل تريد حذف المكان؟', 'Delete property?')} text={t(`سيُحذف "${del?.title}" نهائيًا.`, `"${del?.title}" will be permanently deleted.`)}
         confirmText={t('احذف', 'Delete')}
         onConfirm={async () => {
@@ -144,7 +150,7 @@ export function HostProperties() {
         }} />
       <Confirm open={!!hide} onClose={() => setHide(null)} title={hide?.status === 'Hidden' ? t('هل تريد إظهار المكان؟', 'Show property?') : t('هل تريد إخفاء المكان؟', 'Hide property?')}
         text={hide?.status === 'Hidden' ? t('سيظهر للزوار مرة أخرى.', 'It will be visible to guests again.') : t('لن يظهر في البحث حتى تعيد إظهاره.', 'It will be hidden from search until you show it again.')}
-        onConfirm={async () => { await api.post(`/api/host/properties/${hide.id}/toggle-hidden`); reload() }} />
+        onConfirm={async () => { try { await api.post(`/api/host/properties/${hide.id}/toggle-hidden`); reload(); review.reload?.() } catch (e) { toast(errorText(e, t), 'error') } }} />
     </div>
   )
 }

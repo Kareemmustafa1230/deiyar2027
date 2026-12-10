@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Bell, CalendarClock, CalendarPlus, Camera, FileText, Headphones, ImagePlus, KeyRound, Phone, Receipt, Star, X, XCircle } from 'lucide-react'
+import { CalendarClock, CalendarPlus, Camera, FileText, Headphones, ImagePlus, KeyRound, MessageSquare, Phone, Receipt, Star, X, XCircle } from 'lucide-react'
 import PropertyCard from '../components/PropertyCard'
 import DateRange from '../components/DateRange'
 import { Counter, Empty, Img, Modal, PageLoader, Spinner, StatusBadge, Tabs } from '../components/ui'
 import { CancelDialog, StatusPill, cancelledBy, verificationStatus } from '../components/kit'
 import { api } from '../lib/api'
-import { useAuth, useFetch, useToast } from '../lib/store'
+import { useAuth, useFetch, usePagedFetch, useToast } from '../lib/store'
 import { useLang } from '../lib/i18n'
 import { AccountExtras, ArrivalGuide, ContentPage, FaqPage } from './Growth'
 import { hijri } from '../lib/hijri'
@@ -67,35 +67,53 @@ function ReviewForm({ booking, onDone }) {
   )
 }
 
+// Saudi calendar date (UTC+3) as yyyy-MM-dd, to compare with booking dates.
+const saudiToday = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10)
+// Dates can't change once the stay has started (cancelling stays possible on check-in day).
+const started = (b) => String(b.checkIn) <= saudiToday()
+const payMethodNames = { Card: ['بطاقة ائتمانية / مدى', 'Card / mada'], ApplePay: ['Apple Pay', 'Apple Pay'], Tamara: ['تمارا', 'Tamara'], Tabby: ['تابي', 'Tabby'] }
+
+const BOOKING_TABS = { active: 'upcoming', past: 'past', cancelled: 'cancelled' }
+
 export function Bookings() {
-  const { data, loading, reload } = useFetch('/api/bookings')
-  const { t, n, money, date, nightsText, lang } = useLang()
+  const { t, n, num, money, date, nightsText, lang } = useLang()
   const toast = useToast()
   const [tab, setTab] = useState('active')
+  // Each tab asks the server for its own bookings, 20 at a time (upcoming soonest first, the others newest first).
+  const pages = usePagedFetch(`/api/bookings?status=${BOOKING_TABS[tab]}`)
+  const { reload } = pages
+  const list = pages.items
   const [sel, setSel] = useState(null)
   const [action, setAction] = useState(null)
   const [range, setRange] = useState({})
   const [extend, setExtend] = useState(1)
   const [busy, setBusy] = useState(false)
 
-  const list = useMemo(() => (data || []).filter((b) =>
-    tab === 'active' ? ['Confirmed', 'CheckedIn', 'PendingPayment'].includes(b.status) : tab === 'past' ? b.status === 'Completed' : b.status === 'Cancelled'), [data, tab])
-
   const run = async (fn, okMsg) => {
     setBusy(true)
     try { await fn(); toast(okMsg); setAction(null); setSel(null); reload() }
-    catch (e) { toast(e.code === 'not_available' ? t('هذه التواريخ غير متاحة', 'Dates unavailable') : e.code === 'change_needs_support' ? t('تعديل الحجز يتم عن طريق الدعم حاليًا', 'Please contact support to change this booking') : t('لم تكتمل العملية، حاول مرة أخرى', 'Action failed'), 'error') }
+    catch (e) {
+      const msg = {
+        not_available: ['هذه التواريخ غير متاحة', 'Dates unavailable'],
+        change_needs_support: ['تعديل الحجز يتم عن طريق الدعم حاليًا', 'Please contact support to change this booking'],
+        stay_started: ['الإقامة بدأت بالفعل، تواصل مع الدعم لأي تعديل', 'The stay has started, contact support for changes'],
+        cancellation_not_allowed: ['سياسة الإلغاء لهذه الوحدة صارمة: لا يمكن تغيير موعد الحجز', 'This unit has a strict policy: dates can’t be changed'],
+        invalid_dates: ['اختر تواريخ صحيحة في المستقبل', 'Pick valid future dates'],
+      }[e.code] || ['لم تكتمل العملية، حاول مرة أخرى', 'Action failed']
+      toast(t(...msg), 'error')
+    }
     finally { setBusy(false) }
   }
 
-  if (loading) return <PageLoader />
   return (
     <Page title={t('حجوزاتي', 'My bookings')} subtitle={t('كل حجوزاتك الحالية والسابقة', 'Manage your current and past stays')}>
       <Tabs value={tab} onChange={setTab} tabs={[['active', t('الحالية والقادمة', 'Upcoming')], ['past', t('السابقة', 'Past')], ['cancelled', t('الملغاة', 'Cancelled')]]} />
+      {pages.loading && list.length === 0 ? <PageLoader /> : (
       <div className="mt-6 grid gap-5 md:grid-cols-2">
-        {list.length === 0 && <div className="md:col-span-2"><Empty icon="calendar-x" title={t('لا توجد حجوزات هنا', 'Nothing here yet')} action={<Link to="/search" className="btn-primary">{t('ابدأ الاستكشاف', 'Start exploring')}</Link>} /></div>}
+        {list.length === 0 && pages.error && <div className="md:col-span-2"><Empty icon="wifi-off" title={t('تعذر تحميل الحجوزات', 'Could not load bookings')} action={<button type="button" className="btn-primary" onClick={reload}>{t('أعد المحاولة', 'Try again')}</button>} /></div>}
+        {list.length === 0 && !pages.error && <div className="md:col-span-2"><Empty icon="calendar-x" title={t('لا توجد حجوزات هنا', 'Nothing here yet')} action={<Link to="/search" className="btn-primary">{t('ابدأ الاستكشاف', 'Start exploring')}</Link>} /></div>}
         {list.map((b, i) => (
-          <motion.button key={b.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}
+          <motion.button key={b.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: (i % 20) * 0.04 }}
             onClick={() => setSel(b)} className="card flex gap-4 overflow-hidden p-3 text-start transition hover:shadow-float">
             <Img src={b.property.image} className="h-32 w-32 shrink-0 rounded-2xl" />
             <div className="min-w-0 flex-1 py-1">
@@ -109,7 +127,14 @@ export function Bookings() {
             </div>
           </motion.button>
         ))}
+        {pages.remaining > 0 && (
+          <button type="button" disabled={pages.loading} onClick={pages.more} className="btn-soft mx-auto md:col-span-2">
+            {pages.loading ? t('جارٍ التحميل…', 'Loading…') : t(`عرض المزيد (${num(pages.remaining)})`, `Show more (${pages.remaining})`)}
+          </button>
+        )}
+        {pages.error && list.length > 0 && <p className="text-center text-sm text-coral md:col-span-2">{t('تعذر تحميل المزيد، ', 'Could not load more, ')}<button type="button" className="font-semibold underline" onClick={pages.more}>{t('أعد المحاولة', 'try again')}</button></p>}
       </div>
+      )}
 
       <Modal open={!!sel} onClose={() => setSel(null)} title={sel && `${t('حجز', 'Booking')} #${sel.code}`}>
         {sel && (
@@ -142,21 +167,27 @@ export function Bookings() {
                   {sel.cancellationRuleApplied && <div className="text-ink/50">{sel.cancellationRuleApplied}</div>}
                 </div>
               )}
-              <div className="text-xs text-ink/50">{t('طريقة الدفع:', 'Paid with:')} {sel.paymentMethod}</div>
+              <div className="text-xs text-ink/50">{t('طريقة الدفع:', 'Paid with:')} {t(...(payMethodNames[sel.paymentMethod] || [sel.paymentMethod, sel.paymentMethod]))}</div>
             </div>
+            {sel.status === 'Confirmed' && sel.guestCanCancel === false && (
+              <p className="mt-4 rounded-2xl bg-coral/10 p-3 text-sm text-coral">{t('سياسة الإلغاء لهذه الوحدة صارمة: لا يمكن إلغاء الحجز أو تغيير موعده ولا يُسترد المبلغ.', 'This unit has a strict policy: the booking can’t be cancelled or changed and isn’t refundable.')}</p>
+            )}
             {sel.property.host && (
               <div className="mt-4 flex items-center justify-between rounded-2xl bg-brand-50 p-3 text-sm">
                 <span>{t('المضيف:', 'Host:')} <b>{sel.property.host.fullName}</b></span>
-                <a href={`tel:${sel.property.host.phone}`} className="btn-soft btn-sm"><Phone className="size-4" />{t('اتصل', 'Call')}</a>
+                <div className="flex gap-2">
+                  <Link to={`/messages?with=${sel.property.host.id}`} className="btn-soft btn-sm"><MessageSquare className="size-4" />{t('راسل المضيف', 'Message host')}</Link>
+                  <a href={`tel:${sel.property.host.phone}`} className="btn-soft btn-sm"><Phone className="size-4" />{t('اتصل', 'Call')}</a>
+                </div>
               </div>
             )}
             <div className="mt-5 grid grid-cols-2 gap-2">
               {sel.status === 'PendingPayment' && <Link to={`/payment/${sel.id}`} className="btn-primary btn-sm col-span-2">{t('أكمل الدفع', 'Complete payment')}</Link>}
               {['Confirmed', 'CheckedIn'].includes(sel.status) && <button className="btn-primary btn-sm col-span-2" onClick={() => setAction('arrival')}><KeyRound className="size-4" />{t('دليل الوصول ورمز الدخول', 'Arrival guide & door code')}</button>}
               {!['PendingPayment'].includes(sel.status) && <Link to={`/invoice/${sel.id}`} className="btn-ghost btn-sm"><FileText className="size-4" />{t('الفاتورة الضريبية', 'Tax invoice')}</Link>}
-              {sel.status === 'Confirmed' && <button className="btn-ghost btn-sm" onClick={() => { setRange({ from: sel.checkIn, to: sel.checkOut }); setAction('change') }}><CalendarClock className="size-4" />{t('تغيير الموعد', 'Change dates')}</button>}
+              {sel.status === 'Confirmed' && !started(sel) && sel.guestCanCancel !== false && <button className="btn-ghost btn-sm" onClick={() => { setRange({ from: sel.checkIn, to: sel.checkOut }); setAction('change') }}><CalendarClock className="size-4" />{t('تغيير الموعد', 'Change dates')}</button>}
               {['Confirmed', 'CheckedIn'].includes(sel.status) && <button className="btn-ghost btn-sm" onClick={() => setAction('extend')}><CalendarPlus className="size-4" />{t('تمديد الإقامة', 'Extend stay')}</button>}
-              {sel.status === 'Confirmed' && <button className="btn-danger btn-sm" onClick={() => setAction('cancel')}><XCircle className="size-4" />{t('إلغاء الحجز', 'Cancel')}</button>}
+              {sel.status === 'Confirmed' && String(sel.checkIn) >= saudiToday() && sel.guestCanCancel !== false && <button className="btn-danger btn-sm" onClick={() => setAction('cancel')}><XCircle className="size-4" />{t('إلغاء الحجز', 'Cancel')}</button>}
               {['Completed', 'CheckedIn'].includes(sel.status) && <button className="btn-soft btn-sm" onClick={() => setAction('review')}><Star className="size-4" />{t('قيّم إقامتك', 'Leave a review')}</button>}
               <Link to={`/support?booking=${sel.id}`} className="btn-ghost btn-sm"><Headphones className="size-4" />{t('هل تحتاج إلى مساعدة؟', 'Get help')}</Link>
               {sel.status !== 'Cancelled' && sel.status !== 'PendingPayment' && <Link to={`/claims?booking=${sel.id}`} className="btn-ghost btn-sm">{t('طلب تعويض', 'File a claim')}</Link>}
@@ -254,32 +285,6 @@ export function Profile() {
         </div>
       </div>
       <AccountExtras />
-    </Page>
-  )
-}
-
-export function Notifications() {
-  const { data, loading } = useFetch('/api/me/notifications')
-  const { setUnread } = useAuth()
-  const { t, date, time } = useLang()
-  useEffect(() => { if (data) api.post('/api/me/notifications/read').then(() => setUnread(0)) }, [data]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (loading) return <PageLoader />
-  return (
-    <Page title={t('الإشعارات', 'Notifications')}>
-      {!data?.length ? <Empty icon="bell" title={t('لا توجد لديك إشعارات', 'No notifications')} /> : (
-        <div className="card divide-y divide-black/5">
-          {data.map((x) => (
-            <Link key={x.id} to={x.link || '#'} className={`flex gap-4 p-5 transition hover:bg-brand-50/40 ${!x.isRead ? 'bg-brand-50/60' : ''}`}>
-              <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-brand-100 text-brand-700"><Bell className="size-5" /></span>
-              <div className="flex-1">
-                <div className="font-semibold">{x.title}</div>
-                <div className="text-sm text-ink/65">{x.body}</div>
-              </div>
-              <div className="shrink-0 text-xs text-ink/40">{date(x.createdAt, { day: 'numeric', month: 'short' })} · {time(x.createdAt)}</div>
-            </Link>
-          ))}
-        </div>
-      )}
     </Page>
   )
 }

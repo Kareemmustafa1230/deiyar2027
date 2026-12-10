@@ -38,6 +38,18 @@ public class PaymentService(AppDb db, IEnumerable<IPaymentGateway> gateways, IOp
 
     public bool IsAvailable(PaymentMethod m) => Offered.Contains(m) && For(m) != null;
 
+    /// <summary>Each real gateway: linked or not, test/live, and which settings are still empty (admin payments page).</summary>
+    public object Gateways() => new
+    {
+        demoMode = O.DemoMode,
+        publicBaseUrl = O.PublicBaseUrl,
+        gateways = gateways.Where(g => g.Key != "demo").Select(g => new
+        {
+            key = g.Key, linked = g.Linked, mode = g.Mode, methods = g.Methods.Select(m => m.ToString()), missing = g.MissingSettings,
+            webhook = O.PublicBaseUrl.Length > 0 ? $"{O.PublicBaseUrl.TrimEnd('/')}/api/payments/webhook/{g.Key}" : null,
+        }),
+    };
+
     public object Methods() => Offered.Select(m =>
     {
         var g = For(m);
@@ -57,6 +69,7 @@ public class PaymentService(AppDb db, IEnumerable<IPaymentGateway> gateways, IOp
         db.Payments.Add(p);
         await db.SaveChangesAsync();
 
+        if (prop.City == null) await db.Entry(prop).Reference(x => x.City).LoadAsync();
         GatewayStart s;
         try { s = await gateway.Start(new CheckoutContext(p, b, prop, guest, baseUrl)); }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { log.LogWarning(e, "Gateway {Key} unreachable", gateway.Key); s = new(false, Error: "gateway_error"); }
@@ -110,7 +123,10 @@ public class PaymentService(AppDb db, IEnumerable<IPaymentGateway> gateways, IOp
         ledger.OnBookingPaid(b, prop.HostId);
         await db.SaveChangesAsync();
         await notify.Send(b.GuestId, "تأكد حجزك 🎉", $"تم استلام الدفع وتأكيد حجزك {b.Code} في {prop.Title} من {b.CheckIn} إلى {b.CheckOut}", "booking", "/bookings");
-        await notify.Send(prop.HostId, "حجز جديد", $"حجز جديد {b.Code} على {prop.Title} من {b.CheckIn} إلى {b.CheckOut}", "booking", "/host/bookings");
+        var guestName = await db.Users.Where(u => u.Id == b.GuestId).Select(u => u.FullName).FirstOrDefaultAsync() ?? "";
+        await notify.Send(prop.HostId, "حجز جديد مؤكد 🎉",
+            $"نبارك لك حجزك الجديد، الضيف {guestName} صاحب الحجز رقم {b.Code} قام بدفع كامل المبلغ ({b.CheckIn:yyyy-MM-dd} إلى {b.CheckOut:yyyy-MM-dd}).",
+            "booking", $"/host/bookings?booking={b.Id}", subject: prop.Title);
     }
 
     public async Task MarkUnpaid(Payment p, PaymentStatus status, string reason, bool notifyGuest)
@@ -119,6 +135,7 @@ public class PaymentService(AppDb db, IEnumerable<IPaymentGateway> gateways, IOp
         p.Status = status;
         p.FailureReason = reason;
         var b = p.Booking ?? await db.Bookings.FirstAsync(x => x.Id == p.BookingId);
+        var attemptEnded = b.Status == BookingStatus.PendingPayment;
         if (b.Status == BookingStatus.PendingPayment)
         {
             b.Status = BookingStatus.Cancelled;
@@ -128,6 +145,9 @@ public class PaymentService(AppDb db, IEnumerable<IPaymentGateway> gateways, IOp
             await coupons.Release(b.Id);
         }
         await db.SaveChangesAsync();
+        // The host was told a guest started booking; tell them the attempt ended and the dates are free again.
+        if (attemptEnded && await db.Properties.Where(x => x.Id == b.PropertyId).Select(x => new { x.HostId, x.Title }).FirstOrDefaultAsync() is { } host)
+            await notify.Send(host.HostId, "لم يكتمل حجز", $"لم يُكمل الضيف دفع الحجز رقم {b.Code}، والتواريخ متاحة من جديد.", "booking", $"/host/bookings?booking={b.Id}", external: false, subject: host.Title);
         if (notifyGuest) await notify.Send(b.GuestId, "لم يكتمل الدفع", $"دفعة الحجز {b.Code} لم تكتمل ولم يُخصم منك شيء. يمكنك الحجز من جديد.", "payment", $"/payment/{p.Id}");
     }
 
@@ -233,7 +253,7 @@ public class PaymentSweeper(IServiceScopeFactory scopes, ILogger<PaymentSweeper>
                 await payments.SyncOpen();
                 await payments.ExpireStale();
             }
-            catch (Exception e) when (e is not OperationCanceledException) { log.LogError(e, "Payment sweep failed"); }
+            catch (Exception e) when (!stoppingToken.IsCancellationRequested) { log.LogError(e, "Payment sweep failed"); }
         }
     }
 }

@@ -38,7 +38,11 @@ export default function Checkout() {
 
   useEffect(() => {
     if (!user) requireAuth()
-    api.get(`/api/properties/${id}/quote` + qs({ checkIn, checkOut })).then(setQuote).catch(() => {})
+    // Missing or unavailable dates: send the guest back to pick dates instead of an endless loader.
+    api.get(`/api/properties/${id}/quote` + qs({ checkIn, checkOut })).then(setQuote).catch(() => {
+      if (checkIn && checkOut) toast(t('هذه التواريخ غير متاحة، اختر تواريخ أخرى', 'Those dates are not available, pick other dates'), 'error')
+      nav(`/property/${id}` + qs({ checkIn, checkOut, guests: params.get('guests') }), { replace: true })
+    })
   }, [id, checkIn, checkOut]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!p || !quote) return <PageLoader />
